@@ -1,9 +1,8 @@
-"""使用 PyInstaller 与 Inno Setup 6 构建「绝区零电玩店」Windows 安装包。"""
+"""使用 PyInstaller、electron-builder 和 Inno Setup 6 构建「绝区零电玩店」Windows 安装包。"""
 
 from __future__ import annotations
 
 import argparse
-import ctypes
 import os
 from pathlib import Path
 import subprocess
@@ -14,7 +13,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGING_DIR = REPO_ROOT / "packaging"
 DIST_DIR = REPO_ROOT / "dist"
 BUILD_DIR = REPO_ROOT / "build"
-BUNDLE_NAME = "zzz-arcade"
+CLIENT_DIR = REPO_ROOT / "client"
+BACKEND_NAME = "zzz-arcade-backend"
 INSTALLER_PREFIX = "ZZZ-Arcade-Setup"
 
 
@@ -40,11 +40,8 @@ def find_iscc() -> Path:
     )
 
 
-def run_pyinstaller(*, uac: bool) -> Path:
+def run_pyinstaller() -> Path:
     bundle_root = BUILD_DIR / "bundle"
-    env = {**os.environ, "ZZZ_BUILD_UAC": "1" if uac else "0"}
-    src_dir = str(REPO_ROOT / "src")
-    env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_dir
     subprocess.run(
         [
             sys.executable,
@@ -59,17 +56,16 @@ def run_pyinstaller(*, uac: bool) -> Path:
             str(PACKAGING_DIR / "zzz_arcade.spec"),
         ],
         cwd=REPO_ROOT,
-        env=env,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
         check=True,
     )
-    return bundle_root / BUNDLE_NAME
+    return bundle_root / BACKEND_NAME
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="构建「绝区零电玩店」Windows 安装包")
     parser.add_argument("--skip-tests", action="store_true", help="跳过打包前单元测试")
     parser.add_argument("--skip-smoke", action="store_true", help="跳过冻结产物 --check 冒烟验收")
-    parser.add_argument("--no-uac", action="store_true", help="调试用：不嵌入管理员 UAC 清单")
     args = parser.parse_args(argv)
 
     if sys.platform != "win32":
@@ -90,16 +86,19 @@ def main(argv: list[str] | None = None) -> int:
             check=True,
         )
 
-    bundle = run_pyinstaller(uac=not args.no_uac)
+    subprocess.run(["npm.cmd", "ci"], cwd=CLIENT_DIR, check=True)
+    if not args.skip_tests:
+        subprocess.run(["npm.cmd", "test"], cwd=CLIENT_DIR, check=True)
 
+    backend = run_pyinstaller()
     if not args.skip_smoke:
-        if args.no_uac or bool(ctypes.windll.shell32.IsUserAnAdmin()):
-            subprocess.run([str(bundle / f"{BUNDLE_NAME}.exe"), "--check"], cwd=bundle, check=True)
-        else:
-            print(
-                "跳过冻结产物 --check 冒烟：产物含管理员 UAC 清单，当前非管理员终端无法直接拉起"
-                "（请以管理员终端运行或安装后验证）。"
-            )
+        subprocess.run([str(backend / f"{BACKEND_NAME}.exe"), "--check"], cwd=backend, check=True)
+
+    subprocess.run(["npm.cmd", "run", "dist:dir"], cwd=CLIENT_DIR, check=True)
+    bundle = BUILD_DIR / "client" / "win-unpacked"
+    for executable in (bundle / "zzz-arcade.exe", bundle / "resources" / "backend" / f"{BACKEND_NAME}.exe"):
+        if not executable.is_file():
+            raise FileNotFoundError(f"客户端构建产物缺少 {executable}")
 
     iscc_args = [
         str(compiler),

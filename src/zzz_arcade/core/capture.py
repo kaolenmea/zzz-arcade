@@ -43,7 +43,7 @@ def check_stop_hotkey(ctx: RunContext | None = None) -> None:
 
 
 def wait_for_start_hotkey(ctx: RunContext) -> None:
-    """在待命状态等待用户切到游戏并按下 F9，期间随时响应 F10 与 TUI 停止。"""
+    """在待命状态等待用户切到游戏并按下 F9，期间随时响应 F10 和客户端的停止请求。"""
     if sys.platform != "win32":
         raise Stop("当前为非 Windows 系统，无法启动游戏自动化")
     # 先清空上次残留的按下状态
@@ -55,7 +55,7 @@ def wait_for_start_hotkey(ctx: RunContext) -> None:
 
 
 def probe_game_window() -> WindowStatus:
-    """只读检测主屏国服《绝区零》窗口状态，供 TUI 面板展示。"""
+    """只读检测主屏国服《绝区零》窗口状态，供客户端展示。"""
     if sys.platform != "win32":
         return WindowStatus(False, False, None, (0, 0), "非 Windows 环境（仅预览界面）")
 

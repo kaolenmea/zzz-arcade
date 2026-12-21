@@ -5,14 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "zzz-arcade"
 version = "0.2.0"
-description = "绝区零电玩店：极简纯白浅色 Windows TUI 自动化工具，内置 25 马赫全成就模块"
+description = "绝区零电玩店 Windows 自动化后台，内置 25 马赫全成就模块"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.0",
     "opencv-python-headless>=4.10",
     "onnxruntime>=1.20",
-    "textual>=1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -26,7 +25,7 @@ build = [
 ]
 
 [project.scripts]
-zzz-arcade = "zzz_arcade.tui.app:main"
+zzz-arcade-backend = "zzz_arcade.backend:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

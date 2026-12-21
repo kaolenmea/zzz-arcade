@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-from zzz_arcade import APP_NAME, EXE_NAME, __version__
+from zzz_arcade import APP_NAME, BACKEND_EXE, __version__
 
 REPOSITORY = "kaolenmea/zzz-arcade"
 # 发布附件名只用 ASCII，GitHub 会改写含中文等特殊字符的附件名
@@ -22,12 +22,12 @@ INSTALL_REGISTRY_KEY = (
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E4A9D62-5C31-4B8F-9F1E-3A8D6B2C1094}_is1"
 )
 
-# 独立进程：等旧客户端退出、释放文件后运行安装包，再删掉下载目录
+# 独立进程等客户端和后台都释放文件后运行安装包，再删掉下载目录。
 _INSTALL_SCRIPT = rf"""
 $ErrorActionPreference = 'Stop'
 try {{
-    $client = Get-Process -Id ([int]$env:ZZZ_UPDATE_CLIENT_PID) -ErrorAction SilentlyContinue
-    if ($client) {{ Wait-Process -InputObject $client }}
+    $processes = Get-Process -Id ([int[]]($env:ZZZ_UPDATE_PIDS -split ',')) -ErrorAction SilentlyContinue
+    if ($processes) {{ Wait-Process -InputObject $processes }}
     $setup = Start-Process -FilePath $env:ZZZ_UPDATE_SETUP -ArgumentList $env:ZZZ_UPDATE_ARGS -PassThru
     $setup.WaitForExit()
     if ($setup.ExitCode -ne 0 -and $setup.ExitCode -ne 2) {{
@@ -165,7 +165,7 @@ def installed_app_directory() -> Path | None:
     except FileNotFoundError:
         return None
     install_dir = Path(directory).resolve()
-    if executable == install_dir / f"{EXE_NAME}.exe":
+    if executable == install_dir / "resources" / "backend" / BACKEND_EXE:
         return install_dir
     return None
 
@@ -174,10 +174,13 @@ def installer_arguments(install_dir: Path) -> list[str]:
     return ["/SILENT", "/NORESTART", "/CLIENTUPDATE=1", f"/DIR={install_dir}"]
 
 
-def launch_installer(installer: Path, install_dir: Path) -> None:
+def launch_installer(installer: Path, install_dir: Path, client_pid: int | None) -> None:
     import ctypes
 
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    pids = [os.getpid()]
+    if client_pid is not None:
+        pids.append(client_pid)
     script = base64.b64encode(_INSTALL_SCRIPT.encode("utf-16-le")).decode("ascii")
     bundle_dir = Path(sys._MEIPASS)
     path = os.pathsep.join(
@@ -197,7 +200,7 @@ def launch_installer(installer: Path, install_dir: Path) -> None:
                 **os.environ,
                 "PATH": path,
                 "PYINSTALLER_RESET_ENVIRONMENT": "1",
-                "ZZZ_UPDATE_CLIENT_PID": str(os.getpid()),
+                "ZZZ_UPDATE_PIDS": ",".join(map(str, pids)),
                 "ZZZ_UPDATE_SETUP": str(installer),
                 "ZZZ_UPDATE_ARGS": subprocess.list2cmdline(installer_arguments(install_dir)),
             },

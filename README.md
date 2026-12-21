@@ -1,6 +1,6 @@
 # 绝区零电玩店
 
-极简纯白浅色风 Windows TUI 自动化工具，使用原生 Win32 `SendInput` 与 DXGI（`dxcam`）抓帧、内置本地 PP-OCRv6 模型，安装即用，无需外部一条龙 MCP。
+极简纯白浅色风 Windows 桌面自动化工具：Electron 客户端负责界面，Python 后台使用原生 Win32 `SendInput` 与 DXGI（`dxcam`）抓帧、内置本地 PP-OCRv6 模型，安装即用，无需外部一条龙 MCP。
 
 ## 已内置功能
 
@@ -11,44 +11,41 @@
 1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest)（私有仓库，需要访问权限）下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。
 2. 启动「绝区零电玩店」（因国服《绝区零》以管理员权限运行，程序启动时会请求 UAC 管理员权限）。
 3. 将国服《绝区零》完整放在主屏（16:9，至少 1280×720），停在 25 马赫电玩店卡带页、开始游戏页、选车页、成就页或结算页。
-4. 确认「运行前检查」三项都是 ✓（管理员权限、OCR 模型、游戏窗口；窗口状态每 2 秒自动刷新）。
-5. 在 TUI 中按 `Enter` 启动待命，切回游戏窗口后按 **F9** 开始；按 **F10** 或切离游戏窗口会立即安全停止。运行中「本次运行」卡片显示成就与局数进度。
-
-| 按键 | 作用 |
-| --- | --- |
-| `Enter` | 启动待命 / 停止运行 |
-| `Esc` | 停止运行 |
-| `+` / `-` | 局数上限 ±5（运行中不可改） |
-| `↑` / `↓` | 切换电玩项目（运行中不可切换） |
-| `U` | 检查更新；发现新版本后再按一次立即更新 |
-| `Q` | 退出 |
-
-终端宽度 ≥120 列时两张卡片左右并排，窄于 120 列时上下排列，最小支持 80×24。
+4. 右侧「准备情况」三项（管理员权限、OCR 模型、游戏窗口）全部通过后，「开始」按钮才可用；没通过的项会在主卡片里写明怎么解决。游戏窗口每 2 秒自动重新检测。
+5. 设好局数上限（默认 80 局，30 项成就全部完成会提前结束），点「开始」进入待命，切回游戏后按 **F9** 开始；按 **F10** 或把游戏切到后台会立即安全停止，也可以在客户端点「停止」或按 `Esc`。
+6. 运行中主卡片显示成就与局数进度和当前局信息；底部「运行记录」可展开查看详细日志，「打开日志目录」里有本次会话的 `session.log`。
 
 > 自动游玩会接管键鼠并领取 25 马赫成就奖励，请留意游戏账号风险。
 
 ## 客户端更新
 
-程序启动时在后台检查一次更新，顶栏右侧显示结果。仓库是私有的，检查和下载都通过本机已登录的 [GitHub CLI](https://cli.github.com/) 进行：
+程序启动时在后台检查一次更新，页头右侧显示结果（点击可重新检查）。仓库是私有的，检查和下载都通过本机已登录的 [GitHub CLI](https://cli.github.com/) 进行：
 
 1. 安装 GitHub CLI（`winget install -e --id GitHub.cli`），运行 `gh auth login` 登录有仓库访问权限的账号。
-2. 顶栏出现「新版本 vX.Y.Z · 按 U 更新」时按 `U`：程序下载安装包并核对大小与 SHA-256，然后关闭自身，静默安装完成后自动重新启动（会再次请求 UAC）。
+2. 页头下方出现「发现新版本 vX.Y.Z」横幅时点「立即更新」：程序下载安装包并核对大小与 SHA-256，然后关闭自身，静默安装完成后自动重新启动（会再次请求 UAC）。运行中不能更新。
 
 一键更新仅支持从安装目录运行的正式安装版；源码运行时只提示有新版本。
 
 ## Windows 构建安装包
 
-需安装 Python 3.12+ 与 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install -e --id JRSoftware.InnoSetup`），然后在仓库根目录双击运行 `build_exe.bat`，或在管理员 PowerShell 中执行：
+需安装 Python 3.12+、Node.js 22.12+（`winget install -e --id OpenJS.NodeJS.LTS`）与 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install -e --id JRSoftware.InnoSetup`），然后在仓库根目录双击运行 `build_exe.bat`，或在 PowerShell 中执行：
 
 ```powershell
 .\.venv-build\Scripts\python.exe -B packaging\build_exe.py
 ```
 
-输出安装包位于 `dist\ZZZ-Arcade-Setup-<版本>.exe`。
+构建依次执行 Python 单元测试、客户端 `npm ci` 与 `npm test`、PyInstaller 打包后台并 `--check` 冒烟、electron-builder 打包客户端，最后由 Inno Setup 生成安装包，输出位于 `dist\ZZZ-Arcade-Setup-<版本>.exe`。各产物的目录布局见 [docs/protocol.md](docs/protocol.md)。
+
+## 本地开发
+
+- 架构：`client/` 是 Electron 客户端（electron-vite + React + TypeScript），`src/zzz_arcade/` 是 Python 后台，两者通过 stdin/stdout 上的 JSON Lines 通信，协议见 [docs/protocol.md](docs/protocol.md)。
+- 运行客户端：`cd client && npm ci && npm run dev`。开发模式会用 `python -m zzz_arcade.backend` 启动源码后台，可用环境变量 `ZZZ_ARCADE_PYTHON` 指定解释器（例如 `.venv-build\Scripts\python.exe`）。
+- Python 测试：`PYTHONPATH=src python -B -m unittest discover -s tests`。
+- 客户端测试：`npm test`（单元）与 `npm run test:e2e`（Playwright 驱动 Electron + 假后台，会把各状态截图保存到 `client/test-results/screens/`；Linux 无显示环境用 `xvfb-run -a npm run test:e2e`）。
 
 ## 发布新版本
 
-1. 修改 `pyproject.toml` 的 `version` 与 `src/zzz_arcade/__init__.py` 的 `__version__`（测试会校验两处一致）。
+1. 同时修改 `pyproject.toml` 的 `version`、`src/zzz_arcade/__init__.py` 的 `__version__` 与 `client/package.json` 的 `version`（测试会校验三处一致）。
 2. 在 Windows 上构建安装包（见上一节，会先跑完整单元测试）。
 3. 推送 `main` 后创建 Release，标签为 `vX.Y.Z`，附件必须命名为 `ZZZ-Arcade-Setup-X.Y.Z.exe`：
 
@@ -61,5 +58,5 @@
 ## 扩展新电玩小游戏
 
 1. 在 `src/zzz_arcade/games/<game_id>/` 下实现 `ArcadeGame` 子类（定义 `meta` 与 `run(ctx, rounds, reader)`）。
-2. 在 `src/zzz_arcade/games/registry.py` 的 `get_games()` 中追加注册，TUI 左侧导航栏会自动显示。
-3. 运行中用 `ctx.set_status(state, 文本)` 更新状态，用 `ctx.set_progress(标签, 已完成, 总数)` 上报进度，TUI 会为每个标签显示一条进度条。
+2. 在 `src/zzz_arcade/games/registry.py` 的 `get_games()` 中追加注册，客户端页头会自动出现游戏切换。
+3. 运行中用 `ctx.set_status(state, 文本)` 更新状态，用 `ctx.set_progress(标签, 已完成, 总数)` 上报进度，客户端会为每个标签显示一条进度条。

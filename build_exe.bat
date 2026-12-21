@@ -4,7 +4,7 @@ chcp 65001 >nul
 
 cd /d "%~dp0"
 echo ============================================================
-echo   绝区零电玩店 - Windows TUI 安装包构建脚本
+echo   绝区零电玩店 - Windows 桌面客户端安装包构建脚本
 echo ============================================================
 echo.
 
@@ -27,6 +27,15 @@ if not defined PY_CMD (
     echo [错误] 未检测到 Python 3.12+。请先安装 Python 3.12 后重试。
     pause
     exit /b 1
+)
+
+for %%T in (node.exe npm.cmd) do (
+    where %%T >nul 2>nul
+    if errorlevel 1 (
+        echo [错误] 未检测到 %%T。请安装 Node.js 和 npm，并确认已加入 PATH。
+        pause
+        exit /b 1
+    )
 )
 
 echo [1/4] 使用解释器: %PY_CMD%

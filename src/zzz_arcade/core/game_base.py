@@ -22,7 +22,7 @@ class GameMeta:
 
 
 class ArcadeGame(ABC):
-    """每个电玩小游戏实现此接口并在 games/registry.py 注册即可接入 TUI。"""
+    """每个电玩小游戏实现此接口并在 games/registry.py 注册即可接入后台。"""
 
     @property
     @abstractmethod

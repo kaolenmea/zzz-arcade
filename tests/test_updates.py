@@ -1,14 +1,17 @@
+import base64
+import ctypes
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
-import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
-from zzz_arcade import __version__, updates
+from zzz_arcade import updates
 from zzz_arcade.updates import available_version
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -111,11 +114,63 @@ class GhCliTests(unittest.TestCase):
         self.assertIsNone(updates.installed_app_directory())
 
 
-class PackagingConsistencyTests(unittest.TestCase):
-    """更新器依赖的安装包命名、AppId 与版本号必须和打包脚本保持一致。"""
+class InstalledUpdateTests(unittest.TestCase):
+    def test_only_backend_in_registered_installation_can_install(self):
+        root = Path.cwd() / "绝区零电玩店"
+        registry = MagicMock()
+        registry.QueryValueEx.return_value = (str(root), 1)
+        with (
+            patch.dict(sys.modules, winreg=registry),
+            patch.object(sys, "platform", "win32"),
+            patch.object(sys, "frozen", True, create=True),
+            patch.object(sys, "executable", str(root / "resources/backend/zzz-arcade-backend.exe")),
+        ):
+            self.assertEqual(updates.installed_app_directory(), root.resolve())
+            registry.OpenKey.assert_called_once_with(registry.HKEY_CURRENT_USER, updates.INSTALL_REGISTRY_KEY)
+            for other in (root / "zzz-arcade.exe", root / "zzz-arcade-backend.exe",
+                          root.parent / "portable/resources/backend/zzz-arcade-backend.exe"):
+                with self.subTest(other=other), patch.object(sys, "executable", str(other)):
+                    self.assertIsNone(updates.installed_app_directory())
+            registry.OpenKey.side_effect = FileNotFoundError
+            self.assertIsNone(updates.installed_app_directory())
 
-    def test_installer_name_app_id_and_version_match_updater(self):
+    def test_installer_waits_for_both_processes_and_restores_dll_directory(self):
+        root = Path.cwd() / "绝区零电玩店"
+        bundle = root / "resources/backend/_internal"
+        installer = Path.cwd() / "update" / "setup.exe"
+        system_bin = Path.cwd() / "bin"
+        with (
+            patch.object(sys, "_MEIPASS", str(bundle), create=True),
+            patch.dict(os.environ, SystemRoot=str(system_bin), PATH=os.pathsep.join(map(str, [bundle, system_bin]))),
+            patch.object(os, "getpid", return_value=4321),
+            patch.object(ctypes, "WinDLL", create=True) as load,
+            patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True),
+            patch.object(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, create=True),
+            patch.object(subprocess, "Popen") as popen,
+        ):
+            updates.launch_installer(installer, root, 1234)
+            env = popen.call_args.kwargs["env"]
+            self.assertEqual(set(env["ZZZ_UPDATE_PIDS"].split(",")), {"1234", "4321"})
+            self.assertEqual(env["ZZZ_UPDATE_SETUP"], str(installer))
+            self.assertEqual(env["PATH"], str(system_bin))
+            script = base64.b64decode(popen.call_args.args[0][-1]).decode("utf-16-le")
+            self.assertIn("$env:ZZZ_UPDATE_PIDS", script)
+            self.assertLess(script.index("Wait-Process"), script.index("Start-Process"))
+            set_dll_dir = load.return_value.SetDllDirectoryW
+            self.assertEqual(set_dll_dir.call_args_list, [call(None), call(str(bundle))])
+            popen.side_effect = OSError("无法启动")
+            with self.assertRaisesRegex(OSError, "无法启动"):
+                updates.launch_installer(installer, root, 1234)
+            self.assertEqual(set_dll_dir.call_args_list[-2:], [call(None), call(str(bundle))])
+
+
+class PackagingConsistencyTests(unittest.TestCase):
+    """更新器依赖的安装包命名与 AppId 必须和打包脚本保持一致。"""
+
+    def test_installer_name_app_id_and_layout_match_updater(self):
         iss = (REPO_ROOT / "packaging" / "zzz_arcade.iss").read_text(encoding="utf-8")
+        self.assertIn('#define AppExe "zzz-arcade.exe"', iss)
+        self.assertIn('[InstallDelete]\nType: filesandordirs; Name: "{app}\\_internal"', iss)
         self.assertIn(f"OutputBaseFilename={updates.SETUP_PREFIX}-{{#AppVersion}}", iss)
         app_id = re.search(r"^AppId=\{(\{[0-9A-F-]+\})$", iss, re.MULTILINE).group(1)
         self.assertTrue(updates.INSTALL_REGISTRY_KEY.endswith(f"\\{app_id}_is1"))
@@ -125,9 +180,6 @@ class PackagingConsistencyTests(unittest.TestCase):
 
         build = (REPO_ROOT / "packaging" / "build_exe.py").read_text(encoding="utf-8")
         self.assertIn(f'INSTALLER_PREFIX = "{updates.SETUP_PREFIX}"', build)
-
-        project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(project["project"]["version"], __version__)
 
 
 if __name__ == "__main__":

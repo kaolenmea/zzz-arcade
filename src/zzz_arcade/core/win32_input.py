@@ -1,0 +1,214 @@
+"""原生 Win32 SendInput 键鼠输入驱动，无需依赖外部一条龙 MCP。"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import ctypes
+import sys
+from time import monotonic, sleep
+
+from zzz_arcade.core.runtime import Stop
+
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_SCANCODE = 0x0008
+
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+
+VK_F9 = 0x78
+VK_F10 = 0x79
+
+KEY_VK: dict[str, int] = {
+    **{ch: ord(ch.upper()) for ch in "abcdefghijklmnopqrstuvwxyz0123456789"},
+    "esc": 0x1B,
+    "enter": 0x0D,
+    "space": 0x20,
+    "tab": 0x09,
+    "shift": 0x10,
+    "ctrl": 0x11,
+    "alt": 0x12,
+    "left": 0x25,
+    "up": 0x26,
+    "right": 0x27,
+    "down": 0x28,
+    "f9": VK_F9,
+    "f10": VK_F10,
+}
+EXTENDED_VK = frozenset({0x25, 0x26, 0x27, 0x28})
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_int32),
+        ("dy", ctypes.c_int32),
+        ("mouseData", ctypes.c_uint32),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_uint16),
+        ("wScan", ctypes.c_uint16),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", ctypes.c_uint32),
+        ("wParamL", ctypes.c_uint16),
+        ("wParamH", ctypes.c_uint16),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [
+        ("mi", MOUSEINPUT),
+        ("ki", KEYBDINPUT),
+        ("hi", HARDWAREINPUT),
+    ]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [
+        ("type", ctypes.c_uint32),
+        ("u", _INPUT_UNION),
+    ]
+
+
+def resolve_vk(key: str) -> int:
+    name = key.lower()
+    if name not in KEY_VK:
+        raise ValueError(f"不支持的按键名称: {key!r}")
+    return KEY_VK[name]
+
+
+def build_key_input(vk: int, scan: int, *, up: bool = False) -> INPUT:
+    flags = KEYEVENTF_SCANCODE
+    if vk in EXTENDED_VK:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    if up:
+        flags |= KEYEVENTF_KEYUP
+    return INPUT(
+        type=INPUT_KEYBOARD,
+        ki=KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0),
+    )
+
+
+def build_mouse_input(flags: int) -> INPUT:
+    return INPUT(
+        type=INPUT_MOUSE,
+        mi=MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=flags, time=0, dwExtraInfo=0),
+    )
+
+
+def client_to_screen(bounds: tuple[int, int, int, int], x: float, y: float) -> tuple[int, int]:
+    """将 1920×1080 游戏参考坐标换算为物理屏幕像素坐标。"""
+    left, top, width, height = bounds
+    return left + round(x * width / 1920), top + round(y * height / 1080)
+
+
+def is_admin() -> bool:
+    if sys.platform != "win32":
+        return False
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def set_dpi_aware() -> None:
+    if sys.platform == "win32":
+        user32 = ctypes.windll.user32
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+
+
+@contextmanager
+def enable_high_res_timer():
+    """将 Windows 系统计时器分辨率设为 1 ms，确保短按与长按时长精确。"""
+    if sys.platform != "win32":
+        yield
+        return
+    winmm = ctypes.windll.winmm
+    winmm.timeBeginPeriod(1)
+    try:
+        yield
+    finally:
+        winmm.timeEndPeriod(1)
+
+
+class Win32Input:
+    """面向 Unity /《绝区零》的原生 Win32 扫描码按键与鼠标操作。"""
+
+    def __init__(self, user32=None):
+        self.user32 = user32 if user32 is not None else ctypes.windll.user32
+        self._scan_cache: dict[int, int] = {}
+
+    def _scancode(self, vk: int) -> int:
+        scan = self._scan_cache.get(vk)
+        if scan is None:
+            scan = int(self.user32.MapVirtualKeyW(vk, 0))
+            self._scan_cache[vk] = scan
+        return scan
+
+    def _send(self, inp: INPUT) -> None:
+        sent = self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        if sent != 1:
+            raise Stop("Win32 输入被拦截，请以管理员身份运行「绝区零电玩店」")
+
+    def key_tap(self, key: str, duration: float = 0.07) -> None:
+        vk = resolve_vk(key)
+        scan = self._scancode(vk)
+        self._send(build_key_input(vk, scan, up=False))
+        try:
+            if duration > 0:
+                sleep(duration)
+        finally:
+            self._send(build_key_input(vk, scan, up=True))
+
+    def click_screen(self, sx: int, sy: int) -> None:
+        if not self.user32.SetCursorPos(int(sx), int(sy)):
+            raise Stop(f"移动光标失败 ({sx}, {sy})")
+        sleep(0.015)
+        self._send(build_mouse_input(MOUSEEVENTF_LEFTDOWN))
+        try:
+            sleep(0.03)
+        finally:
+            self._send(build_mouse_input(MOUSEEVENTF_LEFTUP))
+
+    def drag_screen(
+        self,
+        sx1: int,
+        sy1: int,
+        sx2: int,
+        sy2: int,
+        duration: float = 0.32,
+        steps: int = 16,
+    ) -> None:
+        if not self.user32.SetCursorPos(int(sx1), int(sy1)):
+            raise Stop(f"移动光标失败 ({sx1}, {sy1})")
+        sleep(0.02)
+        self._send(build_mouse_input(MOUSEEVENTF_LEFTDOWN))
+        try:
+            start = monotonic()
+            for i in range(1, steps + 1):
+                ratio = i / steps
+                cx = round(sx1 + (sx2 - sx1) * ratio)
+                cy = round(sy1 + (sy2 - sy1) * ratio)
+                self.user32.SetCursorPos(cx, cy)
+                target_t = start + duration * ratio
+                left = target_t - monotonic()
+                if left > 0:
+                    sleep(left)
+            # 终点短暂停留，避免滑动列表产生额外惯性回弹
+            sleep(0.04)
+        finally:
+            self._send(build_mouse_input(MOUSEEVENTF_LEFTUP))

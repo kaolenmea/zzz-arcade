@@ -2,4 +2,4 @@
 
 APP_NAME = "绝区零电玩店"
 EXE_NAME = "zzz-arcade"
-__version__ = "0.1.0"
+__version__ = "0.2.0"

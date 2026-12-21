@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zzz-arcade"
-version = "0.3.0"
+version = "0.4.0"
 description = "绝区零电玩店 Windows 自动化后台，内置 25 马赫与蛇对蛇全成就模块"
 readme = "README.md"
 requires-python = ">=3.12"

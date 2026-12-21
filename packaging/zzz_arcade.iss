@@ -11,7 +11,7 @@ DisableDirPage=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\{#AppExe}
-OutputBaseFilename=绝区零电玩店-Setup-{#AppVersion}
+OutputBaseFilename=ZZZ-Arcade-Setup-{#AppVersion}
 DisableStartupPrompt=yes
 CloseApplications=yes
 RestartApplications=no
@@ -36,3 +36,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app
 
 [Run]
 Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall shellexec skipifsilent
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Flags: nowait shellexec skipifnotsilent; Check: IsClientUpdate
+
+[Code]
+function IsClientUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:CLIENTUPDATE|0}') = '1';
+end;

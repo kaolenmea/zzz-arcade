@@ -15,7 +15,7 @@ PACKAGING_DIR = REPO_ROOT / "packaging"
 DIST_DIR = REPO_ROOT / "dist"
 BUILD_DIR = REPO_ROOT / "build"
 BUNDLE_NAME = "zzz-arcade"
-INSTALLER_PREFIX = "绝区零电玩店"
+INSTALLER_PREFIX = "ZZZ-Arcade-Setup"
 
 
 def find_iscc() -> Path:
@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     subprocess.run(iscc_args, cwd=REPO_ROOT, check=True)
 
-    artifact = DIST_DIR / f"{INSTALLER_PREFIX}-Setup-{version}.exe"
+    artifact = DIST_DIR / f"{INSTALLER_PREFIX}-{version}.exe"
     print(f"打包完成：{artifact} ({artifact.stat().st_size / 1048576:.1f} MB)")
     return 0
 

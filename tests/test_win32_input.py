@@ -11,23 +11,30 @@ from zzz_arcade.core.win32_input import (
     KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP,
     KEYEVENTF_SCANCODE,
+    MOUSEEVENTF_ABSOLUTE,
     MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MOVE,
     MOUSEINPUT,
     Win32Input,
     build_key_input,
     build_mouse_input,
     client_to_screen,
     resolve_vk,
+    screen_to_absolute,
 )
 
 
 class FakeUser32:
-    def __init__(self, *, send_ok=True, cursor_ok=True):
+    def __init__(self, *, send_ok=True, cursor_ok=True, screen_size=(3840, 2160)):
         self.send_ok = send_ok
         self.cursor_ok = cursor_ok
+        self.screen_size = screen_size
         self.cursor_moves: list[tuple[int, int]] = []
         self.sent: list[INPUT] = []
+
+    def GetSystemMetrics(self, index):
+        return self.screen_size[index]
 
     def MapVirtualKeyW(self, vk, map_type):
         return (vk & 0xFF) + 0x10
@@ -67,22 +74,39 @@ class Win32InputTest(unittest.TestCase):
         self.assertEqual(mouse_down.type, INPUT_MOUSE)
         self.assertEqual(mouse_down.mi.dwFlags, MOUSEEVENTF_LEFTDOWN)
 
+        mouse_move = build_mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, 12345, 54321)
+        self.assertEqual(mouse_move.mi.dwFlags, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
+        self.assertEqual((mouse_move.mi.dx, mouse_move.mi.dy), (12345, 54321))
+
         with self.assertRaises(ValueError):
             resolve_vk("unknown_key")
 
-    def test_client_to_screen_scaling(self):
+    def test_client_to_screen_and_absolute_scaling(self):
         self.assertEqual(client_to_screen((0, 0, 3840, 2160), 960, 540), (1920, 1080))
         self.assertEqual(client_to_screen((0, 0, 1920, 1080), 1710, 1029), (1710, 1029))
         self.assertEqual(client_to_screen((100, 50, 1280, 720), 960, 540), (740, 410))
+        self.assertEqual(screen_to_absolute(0, 0, 3840, 2160), (0, 0))
+        self.assertEqual(screen_to_absolute(3839, 2159, 3840, 2160), (65535, 65535))
+        self.assertEqual(screen_to_absolute(1920, 1080, 3840, 2160), (round(1920 * 65535 / 3839), round(1080 * 65535 / 2159)))
 
-    def test_key_tap_releases_even_on_interrupt(self):
+    def test_key_down_up_and_tap_release_on_interrupt(self):
         fake = FakeUser32()
         driver = Win32Input(user32=fake)
-        with patch("zzz_arcade.core.win32_input.sleep"):
-            driver.key_tap("d", 0.065)
+        driver.key_down("j")
+        driver.key_up("j")
         self.assertEqual(len(fake.sent), 2)
+        self.assertEqual(fake.sent[0].ki.wVk, resolve_vk("j"))
         self.assertEqual(fake.sent[0].ki.dwFlags, KEYEVENTF_SCANCODE)
+        self.assertEqual(fake.sent[1].ki.wVk, resolve_vk("j"))
         self.assertEqual(fake.sent[1].ki.dwFlags, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP)
+
+        fake_tap = FakeUser32()
+        driver_tap = Win32Input(user32=fake_tap)
+        with patch("zzz_arcade.core.win32_input.sleep"):
+            driver_tap.key_tap("d", 0.065)
+        self.assertEqual(len(fake_tap.sent), 2)
+        self.assertEqual(fake_tap.sent[0].ki.dwFlags, KEYEVENTF_SCANCODE)
+        self.assertEqual(fake_tap.sent[1].ki.dwFlags, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP)
 
         # 按住期间异常中断也必须发送松键事件，避免卡键
         fake2 = FakeUser32()
@@ -101,14 +125,24 @@ class Win32InputTest(unittest.TestCase):
         self.assertEqual(fake.cursor_moves, [(1200, 800)])
         self.assertEqual([i.mi.dwFlags for i in fake.sent], [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
 
-        fake_drag = FakeUser32()
+        fake_drag = FakeUser32(screen_size=(1920, 1080))
         driver_drag = Win32Input(user32=fake_drag)
         with patch("zzz_arcade.core.win32_input.sleep"):
             driver_drag.drag_screen(900, 825, 900, 465, duration=0.32, steps=8)
-        self.assertEqual(fake_drag.cursor_moves[0], (900, 825))
-        self.assertEqual(fake_drag.cursor_moves[-1], (900, 465))
-        self.assertEqual(len(fake_drag.cursor_moves), 9)
-        self.assertEqual([i.mi.dwFlags for i in fake_drag.sent], [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
+        # 拖动全部走 SendInput 绝对坐标移动，不调用 SetCursorPos
+        self.assertEqual(fake_drag.cursor_moves, [])
+        move_abs = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
+        flags = [i.mi.dwFlags for i in fake_drag.sent]
+        self.assertEqual(flags, [move_abs, MOUSEEVENTF_LEFTDOWN, *([move_abs] * 8), MOUSEEVENTF_LEFTUP])
+        self.assertEqual((fake_drag.sent[0].mi.dx, fake_drag.sent[0].mi.dy), screen_to_absolute(900, 825, 1920, 1080))
+        self.assertEqual((fake_drag.sent[-2].mi.dx, fake_drag.sent[-2].mi.dy), screen_to_absolute(900, 465, 1920, 1080))
+        # 拖动中途被中断时仍发送 LEFTUP，避免鼠标左键卡死
+        fake_abort = FakeUser32(screen_size=(1920, 1080))
+        driver_abort = Win32Input(user32=fake_abort)
+        with patch("zzz_arcade.core.win32_input.sleep", side_effect=[None, Stop("中断")]):
+            with self.assertRaises(Stop):
+                driver_abort.drag_screen(900, 825, 900, 465, duration=0.32, steps=8)
+        self.assertEqual([i.mi.dwFlags for i in fake_abort.sent], [move_abs, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
 
         # UIPI 拦截导致 SendInput 返回 0 时立即报错
         blocked = Win32Input(user32=FakeUser32(send_ok=False))

@@ -16,8 +16,10 @@ KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_SCANCODE = 0x0008
 
+MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_ABSOLUTE = 0x8000
 
 VK_F9 = 0x78
 VK_F10 = 0x79
@@ -105,10 +107,10 @@ def build_key_input(vk: int, scan: int, *, up: bool = False) -> INPUT:
     )
 
 
-def build_mouse_input(flags: int) -> INPUT:
+def build_mouse_input(flags: int, dx: int = 0, dy: int = 0) -> INPUT:
     return INPUT(
         type=INPUT_MOUSE,
-        mi=MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=flags, time=0, dwExtraInfo=0),
+        mi=MOUSEINPUT(dx=dx, dy=dy, mouseData=0, dwFlags=flags, time=0, dwExtraInfo=0),
     )
 
 
@@ -116,6 +118,14 @@ def client_to_screen(bounds: tuple[int, int, int, int], x: float, y: float) -> t
     """将 1920×1080 游戏参考坐标换算为物理屏幕像素坐标。"""
     left, top, width, height = bounds
     return left + round(x * width / 1920), top + round(y * height / 1080)
+
+
+def screen_to_absolute(sx: float, sy: float, screen_width: int, screen_height: int) -> tuple[int, int]:
+    """将主屏物理像素坐标换算为 SendInput 绝对坐标（0–65535）。"""
+    return (
+        round(sx * 65535 / (screen_width - 1)),
+        round(sy * 65535 / (screen_height - 1)),
+    )
 
 
 def is_admin() -> bool:
@@ -164,15 +174,21 @@ class Win32Input:
         if sent != 1:
             raise Stop("Win32 输入被拦截，请以管理员身份运行「绝区零电玩店」")
 
-    def key_tap(self, key: str, duration: float = 0.07) -> None:
+    def key_down(self, key: str) -> None:
         vk = resolve_vk(key)
-        scan = self._scancode(vk)
-        self._send(build_key_input(vk, scan, up=False))
+        self._send(build_key_input(vk, self._scancode(vk), up=False))
+
+    def key_up(self, key: str) -> None:
+        vk = resolve_vk(key)
+        self._send(build_key_input(vk, self._scancode(vk), up=True))
+
+    def key_tap(self, key: str, duration: float = 0.07) -> None:
+        self.key_down(key)
         try:
             if duration > 0:
                 sleep(duration)
         finally:
-            self._send(build_key_input(vk, scan, up=True))
+            self.key_up(key)
 
     def click_screen(self, sx: int, sy: int) -> None:
         if not self.user32.SetCursorPos(int(sx), int(sy)):
@@ -190,25 +206,30 @@ class Win32Input:
         sy1: int,
         sx2: int,
         sy2: int,
-        duration: float = 0.32,
-        steps: int = 16,
+        duration: float = 0.45,
+        steps: int = 24,
     ) -> None:
-        if not self.user32.SetCursorPos(int(sx1), int(sy1)):
-            raise Stop(f"移动光标失败 ({sx1}, {sy1})")
-        sleep(0.02)
+        move_abs = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
+        sw = int(self.user32.GetSystemMetrics(0))
+        sh = int(self.user32.GetSystemMetrics(1))
+        ax1, ay1 = screen_to_absolute(sx1, sy1, sw, sh)
+        self._send(build_mouse_input(move_abs, ax1, ay1))
+        sleep(0.04)
         self._send(build_mouse_input(MOUSEEVENTF_LEFTDOWN))
         try:
+            sleep(0.04)
             start = monotonic()
             for i in range(1, steps + 1):
                 ratio = i / steps
-                cx = round(sx1 + (sx2 - sx1) * ratio)
-                cy = round(sy1 + (sy2 - sy1) * ratio)
-                self.user32.SetCursorPos(cx, cy)
+                cx = sx1 + (sx2 - sx1) * ratio
+                cy = sy1 + (sy2 - sy1) * ratio
+                ax, ay = screen_to_absolute(cx, cy, sw, sh)
+                self._send(build_mouse_input(move_abs, ax, ay))
                 target_t = start + duration * ratio
                 left = target_t - monotonic()
                 if left > 0:
                     sleep(left)
             # 终点短暂停留，避免滑动列表产生额外惯性回弹
-            sleep(0.04)
+            sleep(0.06)
         finally:
             self._send(build_mouse_input(MOUSEEVENTF_LEFTUP))

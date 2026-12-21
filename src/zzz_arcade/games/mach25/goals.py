@@ -1,9 +1,11 @@
 """成就页是唯一进度来源。按未完成目标和车辆解锁条件排局。"""
-import re
-from dataclasses import dataclass
-import numpy as np
-from zzz_arcade.core.runtime import Stop
+from __future__ import annotations
 
+from dataclasses import dataclass
+
+from zzz_arcade.core.arcade import achievement_counter, scan_achievements
+
+TITLE = "25马赫"
 TAXI, DUCK, UFO, BEAST, POT = CARS = ("涡喷出租车","速滑鸭","微缩飞碟","异星兽","魔壶")
 TASKS = {
  TAXI: ("安全驾驶","风驰电掣","狂野司机","马路王者"),
@@ -14,6 +16,7 @@ TASKS = {
 }
 COMMON={"一骑绝尘","出师未捷","自力更生","遨游宇宙","遥遥领先","选择困难症","势如破竹","视若珍宝","超越自我","车马盈门"}
 ALL = COMMON.union(*TASKS.values())
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -45,66 +48,9 @@ def schedule(pending,attempts):
     return min(candidates,key=lambda p:attempts[p.car,p.mode]//2)
 
 
-def rows(img, r):
-    bright = (img[350:888, 245:440, 1] > 190).sum(axis=1)
-    edges = np.flatnonzero(np.diff(np.r_[False, bright > 4, False]))
-    for lo, hi in edges.reshape(-1, 2):
-        if 16 <= hi-lo <= 26:
-            y = 350 + (lo+hi)//2
-            if y < 363 or y > 876:
-                continue
-            yield y, r.line(img, (243,y-18,396,y+18)), r.line(img,(1608,y-18,1807,y+18))
+def counter(img, r):
+    return achievement_counter(img, r, TITLE, total=len(ALL))
 
 
-def counter(img,r):
-    if r.line(img,(250,220,385,270))!="25马赫":
-        raise Stop("没有识别到 25 马赫成就页")
-    text=r.line(img,(633,294,715,327))
-    # 成就页分母固定为 30，斜杠偶尔会被 OCR 误读成 1/l/I/|（如 '27/30' 读成 '27130'）
-    matched=re.fullmatch(r"(\d{1,2})[/1lI|]30",text)
-    if not matched or int(matched.group(1))>30:
-        raise Stop(f"成就进度无法读取 {text!r}")
-    return int(matched.group(1))
-
-
-def scan(g,r,previous=None,log=None,on_progress=None):
-    img=g.frame()
-    count=counter(img,r)
-    earned=set()
-    if r.line(img,(1668,378,1741,416))=="领取":
-        earned={name for _,name,value in rows(img,r) if value=="领取"}
-        if r.line(img,(1630,996,1770,1059))!="全部领取":
-            raise Stop("成就领取按钮未识别")
-        g.click(1700,1029,1.45)
-        popup=g.frame()
-        if r.line(popup,(912,390,1005,455))!="获得" or r.line(popup,(937,704,1024,756))!="确认":
-            raise Stop("未识别到奖励确认框")
-        g.click(969,730,1.2)
-        img=g.frame()
-        new_count=counter(img,r)
-        if new_count<=count:
-            raise Stop("领取后进度未增加")
-        count=new_count
-    emit=log if log is not None else (lambda msg: print(msg,flush=True))
-    emit(f"已领取 {count}/30")
-    if on_progress is not None:
-        on_progress(count,sorted(earned))
-    if previous is not None and earned<=previous and len(previous-earned)==30-count:
-        if earned:
-            emit("本轮领取 " + "、".join(sorted(earned)))
-        return previous-earned
-    pending={}
-    for page in range(8):
-        if len(pending)==30-count:
-            return set(pending)
-        for _,name,value in rows(img,r):
-            if name in ALL and re.fullmatch(r"\d+/\d+",value):
-                pending[name]=value
-        if len(pending)>=30-count:
-            break
-        g.scroll()
-        img=g.frame()
-        counter(img,r)
-    if len(pending)!=30-count:
-        raise Stop(f"识别到 {len(pending)} 条待完成，游戏应有 {30-count} 条。请重新打开成就首页")
-    return set(pending)
+def scan(g, r, previous=None, log=None, on_progress=None):
+    return scan_achievements(g, r, TITLE, ALL, previous, log=log, on_progress=on_progress)

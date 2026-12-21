@@ -291,10 +291,7 @@ export function MainCard({
     onStart(effective)
   }
 
-  const roundsDescription =
-    game.id === 'mach25'
-      ? `最多 ${rounds} 局，30 项成就全部完成会提前结束`
-      : `最多 ${rounds} 局，全部成就完成会提前结束`
+  const roundsDescription = `最多 ${rounds} 局，全部成就完成会提前结束`
 
   return (
     <section className="card main-card" data-testid="main-card">

@@ -3,43 +3,26 @@
 from __future__ import annotations
 
 from collections import Counter
-from time import monotonic
 
+from zzz_arcade.core.arcade import arcade_screen, expect_screen, open_achievements, open_start_page
 from zzz_arcade.core.runtime import RunContext, RunState, Stop
-from zzz_arcade.games.mach25.goals import CARS, scan, schedule
+from zzz_arcade.games.mach25.goals import CARS, TITLE, scan, schedule
 from zzz_arcade.games.mach25.pilot import drive
 
 
 def screen(img, r) -> str | None:
-    def read(*box):
-        return r.line(img, box)
-
-    if read(1384, 560, 1480, 598) == "25马赫":
-        if read(1090, 1005, 1160, 1050) == "成就":
-            return "电玩店"
-        if read(1636, 1000, 1774, 1057) == "开始游戏":
-            return "开始"
-    if read(250, 220, 385, 270) == "25马赫" and read(1630, 996, 1770, 1059) == "全部领取":
-        return "成就"
-    if read(626, 588, 788, 652) == "本轮得分" and "最高得分" in read(629, 681, 942, 744):
+    common = arcade_screen(img, r, TITLE)
+    if common is not None:
+        return common
+    if r.line(img, (626, 588, 788, 652)) == "本轮得分" and "最高得分" in r.line(img, (629, 681, 942, 744)):
         return "结算"
-    if read(850, 493, 1070, 556) in CARS:
+    if r.line(img, (850, 493, 1070, 556)) in CARS:
         return "选车"
-    if "是否退出游戏" in read(830, 489, 1090, 559) and read(1234, 600, 1327, 652) == "确认":
-        return "退出"
     return None
 
 
-def expect(g, r, *allowed) -> str:
-    end = monotonic() + 5
-    state = None
-    while monotonic() < end:
-        img = g.frame()
-        state = screen(img, r)
-        if state in allowed:
-            return state
-        g.wait(0.18)
-    raise Stop(f"未识别到预期界面 {allowed}，当前识别为 {state}")
+def expect(g, r, *allowed: str) -> str:
+    return expect_screen(g, r, screen, *allowed)
 
 
 def inspect_goals(g, r, previous=None, *, log=None, on_progress=None):
@@ -51,21 +34,12 @@ def inspect_goals(g, r, previous=None, *, log=None, on_progress=None):
         if state == "退出":
             g.click(1270, 626, 1.8)
             state = expect(g, r, "开始", "电玩店")
-    if state == "开始":
-        g.click(110, 52, 0.95)
-        state = expect(g, r, "电玩店")
-    if state == "电玩店":
-        g.click(1125, 1025, 1.15)
-        expect(g, r, "成就")
+    open_achievements(g, state, lambda *allowed: expect(g, r, *allowed))
     return scan(g, r, previous, log=log, on_progress=on_progress)
 
 
 def start(g, r, plan) -> None:
-    expect(g, r, "成就")
-    g.click(110, 50, 0.9)
-    expect(g, r, "电玩店")
-    g.click(1710, 1029, 0.9)
-    expect(g, r, "开始")
+    open_start_page(g, lambda *allowed: expect(g, r, *allowed))
     g.click(1710, 1029, 2.1)
     expect(g, r, "选车")
     last = None

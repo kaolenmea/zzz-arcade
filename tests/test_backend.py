@@ -330,7 +330,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8"))
         events = [json.loads(line) for line in result.stdout.decode("ascii").splitlines()]
         self.assertEqual([e["type"] for e in events[:3]], ["hello", "checks", "run"])
-        self.assertEqual(events[0]["games"][0]["id"], "mach25")
+        self.assertEqual([g["id"] for g in events[0]["games"]], ["mach25", "snake"])
 
     def test_worker_crash_exits_even_with_stdin_open(self):
         code = """

@@ -115,16 +115,21 @@ class Game:
             self.guard()
             sleep(min(0.04, left))
 
-    def frame(self, race: bool = False):
+    def frame(self, box: tuple[int, int, int, int] | None = None):
         x, y, w, h = self.bounds
-        left, right = (450, 1470) if race else (0, 1920)
-        region = (x + round(left * w / 1920), y, x + round(right * w / 1920), y + h)
+        left, top, right, bottom = (0, 0, 1920, 1080) if box is None else box
+        region = (
+            x + round(left * w / 1920),
+            y + round(top * h / 1080),
+            x + round(right * w / 1920),
+            y + round(bottom * h / 1080),
+        )
         start = monotonic()
         while True:
             self.guard()
             frame = self.camera.grab(region=region, copy=False)
             if frame is not None:
-                return cv2.resize(frame, (right - left, 1080), interpolation=cv2.INTER_LINEAR)
+                return cv2.resize(frame, (right - left, bottom - top), interpolation=cv2.INTER_LINEAR)
             if monotonic() - start > 1.5:
                 raise Stop("DXGI 未收到新画面")
             sleep(0.002)
@@ -139,9 +144,17 @@ class Game:
         self.guard()
         self.driver.key_tap(key, duration=duration)
 
+    def hold(self, key: str) -> None:
+        self.guard()
+        self.driver.key_down(key)
+
+    def release(self, key: str) -> None:
+        # 松键不走 guard：切窗或按 F10 停止后在 finally 里松开按住的键，避免卡键
+        self.driver.key_up(key)
+
     def scroll(self) -> None:
         self.guard()
         sx1, sy1 = client_to_screen(self.bounds, 900, 825)
         sx2, sy2 = client_to_screen(self.bounds, 900, 465)
-        self.driver.drag_screen(sx1, sy1, sx2, sy2, duration=0.32)
+        self.driver.drag_screen(sx1, sy1, sx2, sy2)
         self.wait(0.45)

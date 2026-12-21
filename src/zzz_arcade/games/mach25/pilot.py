@@ -628,7 +628,7 @@ def drive(g,r,plan,trace=None,log=None):
         return monotonic()
     with ThreadPoolExecutor(max_workers=1) as worker:
         while monotonic()-start<360:
-            track=g.frame(race=True)
+            track=g.frame((450, 0, 1470, 1080))
             now=monotonic()
             if not hud(track):
                 if now>next_ocr:

@@ -22,11 +22,10 @@ class PathsAndRegistryTest(unittest.TestCase):
             self.assertEqual(resource_root(), Path(fake_meipass))
             self.assertEqual(model_dir(), Path(fake_meipass) / "model")
 
-    def test_registry_contains_mach25(self):
+    def test_registry_contains_mach25_and_snake(self):
         games = get_games()
-        self.assertGreaterEqual(len(games), 1)
-        self.assertEqual(games[0].meta.id, "mach25")
-        self.assertEqual(games[0].meta.name, "25 马赫")
+        self.assertEqual([g.meta.id for g in games], ["mach25", "snake"])
+        self.assertEqual([g.meta.name for g in games], ["25 马赫", "蛇对蛇"])
 
     def test_local_ocr_model_loads_and_runs(self):
         reader = Reader()

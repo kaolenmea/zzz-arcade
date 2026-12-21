@@ -8,12 +8,33 @@
 
 ## 使用方法
 
-1. 在 Windows 10/11 运行 `绝区零电玩店-Setup-0.1.0.exe` 安装。
+1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest)（私有仓库，需要访问权限）下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。
 2. 启动「绝区零电玩店」（因国服《绝区零》以管理员权限运行，程序启动时会请求 UAC 管理员权限）。
 3. 将国服《绝区零》完整放在主屏（16:9，至少 1280×720），停在 25 马赫电玩店卡带页、开始游戏页、选车页、成就页或结算页。
-4. 在 TUI 中按 `Enter` 启动待命，切回游戏窗口后按 **F9** 开始；按 **F10** 或切离游戏窗口会立即安全停止。
+4. 确认「运行前检查」三项都是 ✓（管理员权限、OCR 模型、游戏窗口；窗口状态每 2 秒自动刷新）。
+5. 在 TUI 中按 `Enter` 启动待命，切回游戏窗口后按 **F9** 开始；按 **F10** 或切离游戏窗口会立即安全停止。运行中「本次运行」卡片显示成就与局数进度。
+
+| 按键 | 作用 |
+| --- | --- |
+| `Enter` | 启动待命 / 停止运行 |
+| `Esc` | 停止运行 |
+| `+` / `-` | 局数上限 ±5（运行中不可改） |
+| `↑` / `↓` | 切换电玩项目（运行中不可切换） |
+| `U` | 检查更新；发现新版本后再按一次立即更新 |
+| `Q` | 退出 |
+
+终端宽度 ≥120 列时两张卡片左右并排，窄于 120 列时上下排列，最小支持 80×24。
 
 > 自动游玩会接管键鼠并领取 25 马赫成就奖励，请留意游戏账号风险。
+
+## 客户端更新
+
+程序启动时在后台检查一次更新，顶栏右侧显示结果。仓库是私有的，检查和下载都通过本机已登录的 [GitHub CLI](https://cli.github.com/) 进行：
+
+1. 安装 GitHub CLI（`winget install -e --id GitHub.cli`），运行 `gh auth login` 登录有仓库访问权限的账号。
+2. 顶栏出现「新版本 vX.Y.Z · 按 U 更新」时按 `U`：程序下载安装包并核对大小与 SHA-256，然后关闭自身，静默安装完成后自动重新启动（会再次请求 UAC）。
+
+一键更新仅支持从安装目录运行的正式安装版；源码运行时只提示有新版本。
 
 ## Windows 构建安装包
 
@@ -23,9 +44,22 @@
 .\.venv-build\Scripts\python.exe -B packaging\build_exe.py
 ```
 
-输出安装包位于 `dist\绝区零电玩店-Setup-0.1.0.exe`。
+输出安装包位于 `dist\ZZZ-Arcade-Setup-<版本>.exe`。
+
+## 发布新版本
+
+1. 修改 `pyproject.toml` 的 `version` 与 `src/zzz_arcade/__init__.py` 的 `__version__`（测试会校验两处一致）。
+2. 在 Windows 上构建安装包（见上一节，会先跑完整单元测试）。
+3. 推送 `main` 后创建 Release，标签为 `vX.Y.Z`，附件必须命名为 `ZZZ-Arcade-Setup-X.Y.Z.exe`：
+
+   ```bash
+   gh release create vX.Y.Z dist/ZZZ-Arcade-Setup-X.Y.Z.exe --repo kaolenmea/zzz-arcade --title vX.Y.Z --notes-file <说明文件>
+   ```
+
+客户端按标签比较版本，并按上述附件名查找安装包、核对 GitHub 生成的 `sha256` 摘要；草稿与预发布版本不会推送给客户端。
 
 ## 扩展新电玩小游戏
 
 1. 在 `src/zzz_arcade/games/<game_id>/` 下实现 `ArcadeGame` 子类（定义 `meta` 与 `run(ctx, rounds, reader)`）。
 2. 在 `src/zzz_arcade/games/registry.py` 的 `get_games()` 中追加注册，TUI 左侧导航栏会自动显示。
+3. 运行中用 `ctx.set_status(state, 文本)` 更新状态，用 `ctx.set_progress(标签, 已完成, 总数)` 上报进度，TUI 会为每个标签显示一条进度条。

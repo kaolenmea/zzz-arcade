@@ -93,6 +93,7 @@ def play(g, r, limit: int, trace=None, ctx: RunContext | None = None) -> set[str
         progress[0] = count
         if ctx is not None:
             ctx.set_status(RunState.RUNNING, f"已核对成就 {count}/30")
+            ctx.set_progress("成就", count, 30)
 
     attempts = Counter()
     pending = inspect_goals(g, r, log=log, on_progress=on_progress)
@@ -100,9 +101,9 @@ def play(g, r, limit: int, trace=None, ctx: RunContext | None = None) -> set[str
         plan = schedule(pending, attempts)
         if not plan:
             break
-        detail = f"第 {i + 1}/{limit} 局 · {plan.car} · {plan.mode} · 成就 {progress[0]}/30"
         if ctx is not None:
-            ctx.set_status(RunState.RUNNING, detail)
+            ctx.set_status(RunState.RUNNING, f"第 {i + 1} 局 · {plan.car} · {plan.mode}")
+            ctx.set_progress("局数", i + 1, limit)
         log(f"第 {i + 1} 局  {plan.car}  {plan.mode}  切换十次={plan.switch}")
         start(g, r, plan)
         drive(g, r, plan, trace=trace, log=log)

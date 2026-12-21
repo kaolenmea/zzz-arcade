@@ -7,7 +7,8 @@ from unittest.mock import Mock,patch
 import cv2
 import numpy as np
 
-from zzz_arcade.core.runtime import Stop
+from zzz_arcade.core.runtime import RunContext,RunState,Stop
+from zzz_arcade.games.mach25 import runner
 from zzz_arcade.games.mach25.course import SEGMENTS,Course,parse
 from zzz_arcade.games.mach25.goals import ALL,BEAST,CARS,DUCK,TAXI,TASKS,UFO,Plan,counter,scan,schedule
 from zzz_arcade.games.mach25.pilot import Ahead,MOVES,Object,Sight,drive,hud,read_score,steer,target
@@ -283,6 +284,26 @@ class DrivingTest(unittest.TestCase):
         self.assertEqual(steer(-1,TAXI)[0],"a")
         self.assertEqual(steer(1,UFO)[0],"d")
         self.assertLess(steer(1,DUCK)[1],steer(1,TAXI)[1])
+
+
+
+class PlayProgressTest(unittest.TestCase):
+    def test_reports_goal_and_round_progress(self):
+        events=[]
+        ctx=RunContext(on_log=lambda _msg:None,
+                       on_status=lambda state,text:events.append((state,text)),
+                       on_progress=lambda label,done,total:events.append((label,done,total)))
+        rounds=[{"安全驾驶","风驰电掣"},{"风驰电掣"},set()]
+        def inspect(g,r,previous=None,*,log=None,on_progress=None):
+            pending=rounds.pop(0)
+            on_progress(30-len(pending),[])
+            return pending
+        with patch.object(runner,"inspect_goals",side_effect=inspect),patch.object(runner,"start"),patch.object(runner,"drive"):
+            self.assertEqual(runner.play(Mock(),Mock(),5,ctx=ctx),set())
+        self.assertEqual([e for e in events if not isinstance(e[0],RunState)],
+                         [("成就",28,30),("局数",1,5),("成就",29,30),("局数",2,5),("成就",30,30)])
+        self.assertIn((RunState.RUNNING,"第 1 局 · 涡喷出租车 · 竞速"),events)
+        self.assertEqual(events[-1],(RunState.DONE,"已复核 30/30 全部完成"))
 
 
 if __name__=="__main__":

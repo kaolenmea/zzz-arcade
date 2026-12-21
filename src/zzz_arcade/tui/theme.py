@@ -1,281 +1,343 @@
-"""极简纯白浅色主题（Swiss Light Minimal）定义与样式表。"""
+"""极简纯白浅色主题：调色板、Textual 主题与样式表。"""
 
 from __future__ import annotations
 
 from textual.theme import Theme
 
+# 调色板（Zinc 灰阶 + 语义色），样式表与代码内渲染的富文本共用这一份
+INK = "#18181B"
+INK_SOFT = "#3F3F46"
+MUTED = "#71717A"
+FAINT = "#A1A1AA"
+HAIRLINE = "#E4E4E7"
+SURFACE = "#F4F4F5"
+WHITE = "#FFFFFF"
+SUCCESS = "#16A34A"
+WARNING = "#D97706"
+ERROR = "#DC2626"
+ACCENT = "#2563EB"
+
 ARCADE_LIGHT_THEME = Theme(
     name="arcade-light",
-    primary="#18181B",
-    secondary="#52525B",
-    accent="#2563EB",
-    foreground="#18181B",
-    background="#FFFFFF",
-    surface="#F4F4F5",
+    primary=INK,
+    secondary=INK_SOFT,
+    accent=ACCENT,
+    foreground=INK,
+    background=WHITE,
+    surface=SURFACE,
     panel="#FAFAFA",
-    success="#16A34A",
-    warning="#D97706",
-    error="#DC2626",
+    success=SUCCESS,
+    warning=WARNING,
+    error=ERROR,
     dark=False,
+    variables={
+        "ink-soft": INK_SOFT,
+        "ink-muted": MUTED,
+        "ink-faint": FAINT,
+        "hairline": HAIRLINE,
+        "block-hover-background": SURFACE,
+    },
 )
-
-STATE_COLORS: dict[str, str] = {
-    "就绪": "#71717A",
-    "待命": "#D97706",
-    "运行中": "#16A34A",
-    "已完成": "#16A34A",
-    "已停止": "#71717A",
-    "异常": "#DC2626",
-}
 
 APP_CSS = """
 Screen {
-    background: #FFFFFF;
-    color: #18181B;
-    layout: vertical;
+    background: $background;
+    color: $foreground;
 }
 
-#topbar {
-    height: 3;
-    padding: 1 3 0 3;
-    background: #FFFFFF;
-    border-bottom: solid #E4E4E7;
-    layout: horizontal;
-    align-vertical: middle;
+/* ── 顶栏 ───────────────────────────── */
+
+#header {
+    dock: top;
+    height: 2;
+    padding: 0 2;
+    border-bottom: solid $hairline;
 }
 
 #brand {
     width: 1fr;
-    color: #18181B;
     text-style: bold;
-    background: #FFFFFF;
 }
 
-#meta-badge {
+#version {
     width: auto;
-    color: #71717A;
-    background: #FFFFFF;
+    color: $ink-faint;
 }
 
-#body {
-    height: 1fr;
-    layout: horizontal;
-    background: #FFFFFF;
+/* ── 底栏按键提示 ───────────────────── */
+
+#keybar {
+    dock: bottom;
+    height: 1;
+    padding: 0 2;
+    background: $surface;
+    color: $ink-muted;
 }
+
+/* ── 左侧项目列表 ───────────────────── */
 
 #sidebar {
-    width: 22;
-    height: 1fr;
-    padding: 1 2;
-    background: #FFFFFF;
-    border-right: solid #E4E4E7;
-    layout: vertical;
+    width: 20;
+    padding: 1 1 1 2;
+    border-right: solid $hairline;
+}
+
+Screen.-narrow #sidebar {
+    width: 16;
+    padding: 0 1 1 2;
 }
 
 .section-label {
-    color: #71717A;
+    height: 1;
     margin-bottom: 1;
-    background: #FFFFFF;
+    color: $ink-muted;
 }
 
-ListView#game-list,
-ListView#game-list:focus {
+#game-list,
+#game-list:focus {
     height: 1fr;
-    background: #FFFFFF;
+    background: $background;
     background-tint: transparent;
-    border: none;
-    padding: 0;
     scrollbar-size: 0 0;
 }
 
-ListView#game-list > ListItem,
-ListView#game-list:focus > ListItem {
-    background: #FFFFFF;
-    background-tint: transparent;
-    color: #52525B;
-    padding: 0 1;
+#game-list > ListItem,
+#game-list:focus > ListItem {
     height: 1;
-    margin-bottom: 1;
+    padding: 0 1;
+    background: $background;
+    color: $ink-muted;
+    text-style: none;
 }
 
-ListView#game-list > ListItem.-highlight,
-ListView#game-list:focus > ListItem.-highlight {
-    background: #F4F4F5;
-    background-tint: transparent;
-    color: #18181B;
+#game-list > ListItem.-highlight {
+    background: $surface;
+    color: $foreground;
     text-style: bold;
+}
+
+#game-list:focus > ListItem.-highlight {
+    background: $primary;
+    color: $background;
+    text-style: bold;
+}
+
+#game-list:disabled > ListItem.-highlight {
+    background: $surface;
+    color: $foreground;
 }
 
 #sidebar-count {
+    dock: bottom;
     height: 1;
-    color: #A1A1AA;
-    background: #FFFFFF;
+    color: $ink-faint;
 }
 
-#workspace {
+/* ── 主工作区 ───────────────────────── */
+
+#main {
     width: 1fr;
-    height: 1fr;
-    padding: 1 3;
-    background: #FFFFFF;
-    layout: vertical;
+    padding: 1 2 0 2;
+}
+
+Screen.-narrow #main {
+    padding: 0 2;
+}
+
+#title-row {
+    height: auto;
 }
 
 #game-title {
-    color: #18181B;
+    width: auto;
     text-style: bold;
-    background: #FFFFFF;
-    height: 1;
 }
+
+#summary {
+    width: 1fr;
+    padding: 0 2;
+    text-align: right;
+    color: $ink-muted;
+}
+
+#state-pill {
+    width: auto;
+    padding: 0 1;
+    text-style: bold;
+}
+
+#state-pill.-idle    { background: $surface; color: $ink-soft; }
+#state-pill.-armed   { background: #FEF3C7;  color: #B45309; }
+#state-pill.-running { background: #DCFCE7;  color: #15803D; }
+#state-pill.-done    { background: #DBEAFE;  color: #1D4ED8; }
+#state-pill.-stopped { background: $surface; color: $ink-soft; }
+#state-pill.-error   { background: #FEE2E2;  color: #B91C1C; }
 
 #game-subtitle {
-    color: #71717A;
-    background: #FFFFFF;
     height: 1;
-    margin-bottom: 0;
+    margin-bottom: 1;
+    color: $ink-muted;
 }
 
-Rule.hairline {
-    height: 1;
-    margin: 0 0 1 0;
-    color: #E4E4E7;
-    background: #FFFFFF;
+/* 卡片：宽屏左右并排，窄屏上下堆叠 */
+
+#cards {
+    height: auto;
 }
 
-.kv-row {
-    height: 1;
-    layout: horizontal;
-    background: #FFFFFF;
-    margin-bottom: 0;
+Screen.-narrow #cards {
+    layout: vertical;
 }
 
-.kv-key {
-    width: 11;
-    color: #71717A;
-    background: #FFFFFF;
+.card {
+    height: auto;
+    min-height: 6;
+    padding: 0 1;
+    border: round $hairline;
+    border-title-color: $ink-muted;
 }
 
-.kv-val {
+#check-card {
+    width: 5fr;
+    margin-right: 1;
+}
+
+/* 与左侧卡片等高：父容器按左侧内容定高，右侧取满 */
+#run-card {
+    width: 3fr;
+    height: 100%;
+}
+
+Screen.-narrow .card {
     width: 1fr;
-    color: #18181B;
-    background: #FFFFFF;
+    min-height: 0;
+    margin-right: 0;
+}
+
+Screen.-narrow #run-card {
+    height: auto;
+}
+
+.row {
+    height: auto;
+}
+
+.mark {
+    width: 2;
+}
+
+.key {
+    width: 10;
+    color: $ink-muted;
+}
+
+#check-card .key {
+    width: 12;
+}
+
+.val {
+    width: 1fr;
+}
+
+#progress-box {
+    height: auto;
+}
+
+#progress-empty {
+    color: $ink-faint;
 }
 
 #rounds-row {
     height: 1;
-    layout: horizontal;
-    background: #FFFFFF;
-    margin-bottom: 0;
-}
-
-.mini-btn {
-    min-width: 3;
-    width: 3;
-    height: 1;
-    border: none;
-    background: #F4F4F5;
-    color: #18181B;
-    padding: 0;
-    margin: 0 1 0 0;
-}
-
-.mini-btn:hover, .mini-btn:focus {
-    background: #E4E4E7;
-    color: #18181B;
-    text-style: bold;
 }
 
 #rounds-value {
     width: auto;
-    color: #18181B;
+    padding: 0 1;
     text-style: bold;
-    background: #FFFFFF;
-    padding: 0 1 0 0;
 }
 
-#rounds-hint {
+#rounds-range {
     width: 1fr;
-    color: #A1A1AA;
-    background: #FFFFFF;
+    padding-left: 1;
+    color: $ink-faint;
 }
 
-#actions {
+/* ── 按钮 ───────────────────────────── */
+
+Button.flat {
     height: 1;
-    layout: horizontal;
-    margin: 1 0 1 0;
-    background: #FFFFFF;
+    min-width: 3;
+    border: none;
+    padding: 0;
+    background: $surface;
+    color: $foreground;
+    text-style: none;
+}
+
+Button.flat:hover {
+    background: $hairline;
+}
+
+Button.flat:disabled {
+    color: $ink-faint;
+    background: $surface;
+}
+
+.mini {
+    width: 3;
 }
 
 #btn-toggle {
     width: auto;
-    min-width: 12;
-    height: 1;
-    border: none;
-    background: #18181B;
-    color: #FFFFFF;
+    min-width: 14;
+    padding: 0 2;
+    background: $primary;
+    color: $background;
     text-style: bold;
-    padding: 0 2;
-    margin-right: 2;
 }
 
-#btn-toggle:hover, #btn-toggle:focus {
-    background: #27272A;
-    color: #FFFFFF;
+#btn-toggle:hover {
+    background: $ink-soft;
 }
 
-#btn-toggle.active-run {
-    background: #DC2626;
-    color: #FFFFFF;
+#btn-toggle.-stop {
+    background: $error;
 }
 
-#btn-toggle.active-run:hover, #btn-toggle.active-run:focus {
+#btn-toggle.-stop:hover {
     background: #B91C1C;
-    color: #FFFFFF;
 }
 
-#btn-refresh {
-    width: auto;
-    min-width: 12;
+/* ── 操作引导与运行记录 ─────────────── */
+
+#actions {
     height: 1;
-    border: none;
-    background: #F4F4F5;
-    color: #18181B;
-    padding: 0 2;
+    margin: 1 0;
 }
 
-#btn-refresh:hover, #btn-refresh:focus {
-    background: #E4E4E7;
-    color: #18181B;
-}
-
-#log-header {
-    height: 1;
-    color: #71717A;
-    background: #FFFFFF;
-    margin-top: 1;
+#steps {
+    width: 1fr;
+    padding-left: 2;
 }
 
 #log-view {
     height: 1fr;
-    background: #FFFFFF;
+    min-height: 4;
+    padding: 0 1;
+    background: $background;
     background-tint: transparent;
-    color: #18181B;
-    border: none;
-    padding: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    scrollbar-background: #FFFFFF;
-    scrollbar-color: #D4D4D8;
-    scrollbar-color-hover: #A1A1AA;
-    scrollbar-color-active: #71717A;
+    border: round $hairline;
+    border-title-color: $ink-muted;
     scrollbar-size-vertical: 1;
+    scrollbar-background: $background;
+    scrollbar-color: $hairline;
+    scrollbar-color-hover: $ink-faint;
+    scrollbar-color-active: $ink-muted;
 }
 
-#footer-bar {
-    height: 2;
-    padding: 0 3;
-    background: #FFFFFF;
-    color: #71717A;
-    border-top: solid #E4E4E7;
-    content-align: left middle;
+#log-view:focus {
+    background-tint: transparent;
+    border: round $ink-faint;
 }
 """

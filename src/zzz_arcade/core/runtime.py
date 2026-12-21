@@ -28,6 +28,7 @@ class RunContext:
     stop_event: threading.Event = field(default_factory=threading.Event)
     on_log: Callable[[str], None] | None = None
     on_status: Callable[[RunState, str], None] | None = None
+    on_progress: Callable[[str, int, int], None] | None = None
 
     def log(self, message: str) -> None:
         if self.on_log is not None:
@@ -38,6 +39,11 @@ class RunContext:
     def set_status(self, state: RunState, summary: str) -> None:
         if self.on_status is not None:
             self.on_status(state, summary)
+
+    def set_progress(self, label: str, done: int, total: int) -> None:
+        """上报一项进度（如「成就」12/30），TUI 按 label 各显示一条进度条。"""
+        if self.on_progress is not None:
+            self.on_progress(label, done, total)
 
     def request_stop(self) -> None:
         self.stop_event.set()

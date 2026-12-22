@@ -78,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     version = project["project"]["version"]
 
+    subprocess.run([sys.executable, str(PACKAGING_DIR / "build_native.py")], cwd=REPO_ROOT, check=True)
     if not args.skip_tests:
         subprocess.run(
             [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"],

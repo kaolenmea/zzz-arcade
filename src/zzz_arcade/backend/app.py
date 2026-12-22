@@ -295,9 +295,11 @@ class Backend:
 
 
 def run_preflight_check(output: TextIO) -> int:
-    """检查模型、片段表、权限和窗口探测，供构建脚本调用。"""
+    """检查模型、片段表、推演库、权限和窗口探测，供构建脚本调用。"""
     from zzz_arcade.games.mach25.course import SEGMENTS
+    from zzz_arcade.games.snake.planner import Planner
 
+    Planner().close()
     reader = Reader()
     games = get_games()
     window = probe_game_window()
@@ -305,6 +307,7 @@ def run_preflight_check(output: TextIO) -> int:
     print(f"已注册游戏：{', '.join(g.meta.name for g in games)}", file=output)
     print(f"本地 OCR：字典 {len(reader.alphabet)} 字，模型加载正常", file=output)
     print(f"25 马赫片段表：{len(SEGMENTS)} 段", file=output)
+    print("蛇对蛇推演库：加载正常", file=output)
     print(f"窗口状态：{window.message}", file=output)
     print(f"管理员权限：{'是' if is_admin() else '否'}", file=output)
     print(f"安装目录：{updates.installed_app_directory() or '未从安装版运行（不支持一键更新）'}", file=output)

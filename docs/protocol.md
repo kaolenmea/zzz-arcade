@@ -23,7 +23,7 @@ Electron 主进程启动后台子进程，双方用 **JSON Lines** 通信：每�
 | 源码开发 | `<python> -m zzz_arcade.backend`，cwd 为仓库根目录，环境变量 `PYTHONPATH=<仓库>/src`；`<python>` 取 `ZZZ_ARCADE_PYTHON`，未设置时 Windows 用 `python`，其他系统用 `python3` |
 | 测试覆盖 | 环境变量 `ZZZ_ARCADE_BACKEND` 为 JSON 字符串数组（完整 argv），优先级最高；E2E 测试用它接入假后台 |
 
-后台另有两个非交互参数：`--version`（打印版本退出）、`--check`（预检模型/片段表/窗口探测，打印结果退出，构建冒烟用）。
+后台另有两个非交互参数：`--version`（打印版本退出）、`--check`（预检模型/片段表/推演库/窗口探测，打印结果退出，构建冒烟用）。
 
 ### 退出码
 

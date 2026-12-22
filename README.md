@@ -5,11 +5,11 @@
 ## 已内置功能
 
 - **25 马赫**：全成就自动游玩（5 辆车 30 项成就），内置 23 段赛道片段表与透视跟踪，自动扫描成就页、排局选车、避障拾取并领取「25 马赫」成就奖励。
-- **蛇对蛇**：全成就自动游玩（30 项成就），实时识别棋盘、敌蛇与道具，按未完成成就调度常规 / 加速 / 缩短模式对局，并自动扫描领取「蛇对蛇」成就奖励。
+- **蛇对蛇**：全成就自动游玩（30 项成就），实时识别棋盘、敌蛇与道具，按未完成成就调度常规 / 加速 / 缩短模式对局，并自动扫描领取「蛇对蛇」成就奖励。其中「世界之蛇」（单局 3000 万分）通常要打多局。
 
 ## 使用方法
 
-1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest)（私有仓库，需要访问权限）下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。
+1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest)（私有仓库，需要访问权限）下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。蛇对蛇需要 CPU 支持 AVX2（Intel 第 4 代酷睿、AMD Ryzen 及以后）。
 2. 启动「绝区零电玩店」（因国服《绝区零》以管理员权限运行，程序启动时会请求 UAC 管理员权限）。
 3. 在客户端页头选择要游玩的小游戏，将国服《绝区零》完整放在主屏（16:9，至少 1280×720），停在对应游戏支持的起始页面：
    - **25 马赫**：电玩店卡带页、开始游戏页、选车页、成就页或结算页。
@@ -37,12 +37,13 @@
 .\.venv-build\Scripts\python.exe -B packaging\build_exe.py
 ```
 
-构建依次执行 Python 单元测试、客户端 `npm ci` 与 `npm test`、PyInstaller 打包后台并 `--check` 冒烟、electron-builder 打包客户端，最后由 Inno Setup 生成安装包，输出位于 `dist\ZZZ-Arcade-Setup-<版本>.exe`。各产物的目录布局见 [docs/protocol.md](docs/protocol.md)。
+构建依次执行编译蛇对蛇的 C++ 推演库（用 `ziglang` 自带的编译器，无需另装 Visual Studio）、Python 单元测试、客户端 `npm ci` 与 `npm test`、PyInstaller 打包后台并 `--check` 冒烟、electron-builder 打包客户端，最后由 Inno Setup 生成安装包，输出位于 `dist\ZZZ-Arcade-Setup-<版本>.exe`。各产物的目录布局见 [docs/protocol.md](docs/protocol.md)。
 
 ## 本地开发
 
 - 架构：`client/` 是 Electron 客户端（electron-vite + React + TypeScript），`src/zzz_arcade/` 是 Python 后台，两者通过 stdin/stdout 上的 JSON Lines 通信，协议见 [docs/protocol.md](docs/protocol.md)。
 - 运行客户端：`cd client && npm ci && npm run dev`。开发模式会用 `python -m zzz_arcade.backend` 启动源码后台，可用环境变量 `ZZZ_ARCADE_PYTHON` 指定解释器（例如 `.venv-build\Scripts\python.exe`）。
+- 蛇对蛇的决策由 C++ 推演库完成（源码在 `src/zzz_arcade/games/snake/native/`，编译产物不入库）。首次运行后台或 Python 测试前，以及改动 C++ 源码后，执行 `pip install ziglang && python packaging/build_native.py`。
 - Python 测试：`PYTHONPATH=src python -B -m unittest discover -s tests`。
 - 客户端测试：`npm test`（单元）与 `npm run test:e2e`（Playwright 驱动 Electron + 假后台，会把各状态截图保存到 `client/test-results/screens/`；Linux 无显示环境用 `xvfb-run -a npm run test:e2e`）。
 

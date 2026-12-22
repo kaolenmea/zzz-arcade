@@ -67,6 +67,9 @@ for pkg in ("onnxruntime", "cv2"):
     binaries += collect_dynamic_libs(pkg)
     datas += collect_data_files(pkg)
 
+# 蛇对蛇的前向推演库，由 build_native.py 编译
+binaries.append((str(REPO_ROOT / "src/zzz_arcade/games/snake/rollout.dll"), "zzz_arcade/games/snake"))
+
 # 3. 收集动态导入子模块（comtypes、dxcam、电玩模块）
 _collect_package_static("dxcam")
 hiddenimports += collect_submodules(

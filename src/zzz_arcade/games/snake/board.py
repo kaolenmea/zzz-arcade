@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from math import floor
+from collections.abc import Set
+from dataclasses import dataclass, field
+from math import ceil, floor
 
 import cv2
 import numpy as np
@@ -18,6 +19,16 @@ DIRECTIONS = {"w": (0, -1), "d": (1, 0), "s": (0, 1), "a": (-1, 0)}
 _OFFSETS = np.arange(-10, 11, 5)
 _SX = np.rint(_X + _CW * np.arange(COLS)[None, :, None, None] + _OFFSETS).astype(int)
 _SY = np.rint(_Y + _CH * np.arange(ROWS)[:, None, None, None] + _OFFSETS[:, None]).astype(int)
+# 灰块四个斜面在 5×5 采样点上的明暗图案，归一化后用来求相关
+_BLOCK = np.array([
+    190, 200, 200, 200, 190,
+    158, 190, 200, 190, 156,
+    158, 159, 180, 159, 158,
+    158, 157, 136, 155, 158,
+    154, 137, 139, 135, 154,
+], dtype=np.float32)
+_BLOCK -= _BLOCK.mean()
+_BLOCK /= np.linalg.norm(_BLOCK)
 
 
 def advance(cell: Cell, key: str, steps: int = 1) -> Cell:
@@ -44,10 +55,78 @@ class View:
     head: Head
     body: set[Cell]
     enemies: set[Cell]
-    heads: list[Head]
     beans: set[Cell]
     items: dict[Cell, str]
     obstacles: set[Cell]
+    # 还活着的敌蛇的头，单帧认不准，由跨帧追踪填入
+    heads: list[Head] = field(default_factory=list, kw_only=True)
+    # 敌蛇每格的色系和深浅，越大越靠近蛇头，供跨帧追踪使用
+    shades: dict[Cell, tuple[str, float]] = field(default_factory=dict)
+    # 被弹字挡住、看不准内容的格子
+    covered: set[Cell] = field(default_factory=set)
+    # 尖刺雷的中心，每颗占两格见方
+    mines: list[tuple[float, float]] = field(default_factory=list)
+    # 逐像素标出露出来的空地
+    ground: np.ndarray = field(default_factory=lambda: np.zeros((830, 960), np.uint8))
+
+
+class Statics:
+    """豆、道具和障碍跨帧核对，滤掉爆炸碎片：碎片常被认成豆，还会盖住尖刺，看上去像多出一条路。
+
+    除了第三波的尖刺雷会沿直线匀速移动，其余都不会动。
+    """
+
+    # 障碍被碎片或弹字盖住的时间不会超过这么久（秒）
+    KEEP = 1.2
+
+    def __init__(self) -> None:
+        self._food: dict[Cell, str] = {}
+        # 每颗雷最近一秒的 (时刻, 列, 行)
+        self._mines: list[list[tuple[float, float, float]]] = []
+        # 障碍格 -> (看到过几次, 最近一次看到的时刻)
+        self._walls: dict[Cell, tuple[int, float]] = {}
+
+    def settle(self, view: View, now: float) -> None:
+        """食物连续两次看到才算有，障碍看到过两次以后短暂看不见仍算在。"""
+        food = dict.fromkeys(view.beans, "豆") | view.items
+        # 弹字的描边常被认成障碍，真障碍在弹字出现之前就见过了。
+        view.obstacles -= view.covered
+        for cell in view.obstacles:
+            self._walls[cell] = self._walls.get(cell, (0, now))[0] + 1, now
+        self._walls = {c: (n, t) for c, (n, t) in self._walls.items() if now - t < self.KEEP}
+        view.obstacles |= {c for c, (n, _) in self._walls.items() if n >= 2} - view.body - view.enemies
+        view.obstacles |= self._mine_path(view.mines, now)
+        steady = {c: k for c, k in food.items() if self._food.get(c) == k and c not in view.obstacles}
+        view.beans = {c for c, k in steady.items() if k == "豆"}
+        view.items = {c: k for c, k in steady.items() if k != "豆"}
+        self._food = food
+
+    def _mine_path(self, mines: list[tuple[float, float]], now: float) -> set[Cell]:
+        """正在移动的雷接下来两秒会占的格子。"""
+        self._mines = [track for track in self._mines if now - track[-1][0] < self.KEEP]
+        for x, y in mines:
+            for track in self._mines:
+                if abs(track[-1][1] - x) + abs(track[-1][2] - y) < 1.5:
+                    track.append((now, x, y))
+                    track[:] = [spot for spot in track if now - spot[0] < 1]
+                    break
+            else:
+                self._mines.append([(now, x, y)])
+        path = set()
+        for track in self._mines:
+            (since, x0, y0), (seen, x, y) = track[0], track[-1]
+            # 中心的测量误差约 0.1 格，隔得太近算不准速度
+            if seen - since < 0.45 or abs(x - x0) + abs(y - y0) < 0.6 * (seen - since):
+                continue
+            vx, vy = (x - x0) / (seen - since), (y - y0) / (seen - since)
+            for ahead in np.arange(now - seen, now - seen + 2.01, 0.5):
+                u, v = x + vx * ahead, y + vy * ahead
+                path |= {
+                    (a, b)
+                    for a in range(max(0, floor(u - 0.4)), min(COLS, ceil(u + 0.4) + 1))
+                    for b in range(max(0, floor(v - 0.4)), min(ROWS, ceil(v + 0.4) + 1))
+                }
+        return path
 
 
 def find_head(hsv: np.ndarray) -> Head | None:
@@ -73,11 +152,12 @@ def find_head(hsv: np.ndarray) -> Head | None:
             if not (0 <= v < hsv.shape[0] and 0 <= u < hsv.shape[1]):
                 continue
             h, s, value = hsv[v, u]
-            rainbow = bool(h > 17 and not (h >= 175 and s < 110))
-            # 彩虹状态蛇头会变色，眼睛变成间距更大的斜杠。
+            # 彩虹状态蛇头会变色，眼睛变成间距更大的斜杠。加速的白光和旁边冰蛇的蓝光会把红头映成粉红，间距不变。
+            wide = max(dx, dy) >= 15
+            rainbow = bool(h > 17 and not (h >= 175 and s < 110) and (wide or h < 170))
             if s < 38 or value < 221:
                 continue
-            if rainbow and (max(dx, dy) < 15 or s < 80 or value < 244):
+            if rainbow and (not wide or s < 80 or value < 244):
                 continue
             # 得分弹字（+XXXX）周围白色像素远多于孤立双眼，直接过滤并在多候选中优先选最干净对称的一对。
             white_px = int(cv2.countNonZero(white[max(0, v - 12):v + 13, max(0, u - 25):u + 26]))
@@ -98,8 +178,40 @@ def find_head(hsv: np.ndarray) -> Head | None:
     return None if best is None else best[1]
 
 
-def popup_head(hsv: np.ndarray, cell: Cell, key: str) -> Head | None:
-    """横向进食时弹字盖住双眼，从字的上下边缘找橙色蛇头的深色前框。"""
+def _slashes() -> dict[str, np.ndarray]:
+    """彩虹蛇头的双眼是两道斜杠，四个朝向图案不同。核的正值是斜杠，负值是它周围不该发白的地方。"""
+    marks = np.zeros((27, 27), np.uint8)
+    cv2.line(marks, (3, 11), (7, 15), 1, 3)
+    cv2.line(marks, (23, 11), (19, 15), 1, 3)
+    near = cv2.dilate(marks, np.ones((3, 3), np.uint8))
+    clear = cv2.dilate(marks, np.ones((7, 7), np.uint8)) - near
+    clear[8:19, 8:19] = 1 - near[8:19, 8:19]
+    kernel = (marks / marks.sum() - clear / clear.sum()).astype(np.float32)
+    return {key: np.rot90(kernel, turns).copy() for turns, key in enumerate("wasd")}
+
+
+_SLASHES = _slashes()
+
+
+def rainbow_head(hsv: np.ndarray, cell: Cell, keys: Set[str]) -> Head | None:
+    """彩虹期间星光和弹字常和眼睛粘在一起，在 cell 附近按斜杠图案找朝着 keys 之一的蛇头。"""
+    left, top = max(0, round(_X + (cell[0] - 4.5) * _CW)), max(0, round(_Y + (cell[1] - 4.5) * _CH))
+    area = hsv[top : top + round(9 * _CH), left : left + round(9 * _CW)]
+    white = cv2.inRange(area, (0, 0, 225), (179, 39, 255)).astype(np.float32) / 255
+    vivid = cv2.inRange(area, (0, 60, 244), (179, 255, 255)) > 0
+    best, head = 0.7, None
+    for key in keys:
+        score = cv2.filter2D(white, -1, _SLASHES[key], borderType=cv2.BORDER_CONSTANT) * vivid
+        v, u = np.unravel_index(score.argmax(), score.shape)
+        if score[v, u] > best:
+            best = score[v, u]
+            dx, dy = DIRECTIONS[key]
+            head = Head(float(left + u - _X - 3.5 * dx) / _CW, float(top + v - _Y - 3.5 * dy) / _CH, key, True)
+    return head
+
+
+def popup_head(hsv: np.ndarray, cell: Cell, key: str, own: Set[Cell]) -> Head | None:
+    """横向进食时弹字盖住双眼，从字的上下边缘找橙色蛇头的深色前框。own 是自己的蛇身。"""
     x, y = cell
     dx, _ = DIRECTIONS[key]
     # 从上次决策格心向前看约一格半，只接受已越过该格心的前框。
@@ -109,6 +221,10 @@ def popup_head(hsv: np.ndarray, cell: Cell, key: str) -> Head | None:
     rows = cy + np.array([-16, -15, -14, 14, 15, 16])
     h, s, v = hsv[rows[:, None], cols].transpose(2, 0, 1)
     red = ((h <= 13) | (h >= 176)) & (s >= 65) & (v >= 190)
+    # 贴着自己另一排蛇身折返时，边缘采样会落到相邻那排身体上，把身体末端当成蛇头前框，那一侧不可信。
+    ahead = np.round((cols - _X) / _CW).astype(int).tolist()
+    red[:3] &= [(c, y - 1) not in own for c in ahead]
+    red[3:] &= [(c, y + 1) not in own for c in ahead]
     # 至少 9 个连续窗口内的橙色采样，紧接两个深色边框像素。
     counts = np.cumsum(red, axis=1)
     solid = counts[:, 12:] - counts[:, :-12] >= 9
@@ -124,60 +240,22 @@ def _cells(mask: np.ndarray) -> set[Cell]:
     return set(zip(cols.tolist(), rows.tolist()))
 
 
-def _enemy_pixel(hsv: np.ndarray, x: int, y: int) -> bool:
-    if not (0 <= x < hsv.shape[1] and 0 <= y < hsv.shape[0]):
-        return False
-    hue, sat, value = hsv[y, x]
-    if 18 <= hue <= 32:
-        return sat >= 238 and value >= 242
-    return (hue >= 120 or hue <= 1) and sat >= 90 and value >= 190
-
-
-def _enemy_heads(hsv: np.ndarray) -> list[Head]:
-    """用紫、粉、红、金四种敌蛇的头部特征色定位，再沿蛇颈反推方向。"""
-    result = []
-    dark = cv2.inRange(hsv, (124, 183, 215), (129, 255, 255))
-    dark |= cv2.inRange(hsv, (147, 214, 215), (155, 255, 255))
-    dark |= cv2.inRange(hsv, (178, 250, 220), (179, 255, 255))
-    dark |= cv2.inRange(hsv, (0, 250, 220), (1, 255, 255))
-    dark |= cv2.inRange(hsv, (29, 238, 242), (32, 255, 255))
-    contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    for contour in contours:
-        x, y, w, h = cv2.boundingRect(contour)
-        if min(w, h) < 13:
-            continue
-        for key, (dx, dy) in DIRECTIONS.items():
-            # 长蛇头部可能连续几节同色，从同色区域的端点向内找颈部。
-            u = x + w // 2 + dx * (w // 2 - 16)
-            v = y + h // 2 + dy * (h // 2 - 16)
-            if not _enemy_pixel(hsv, u - 24 * dx, v - 24 * dy):
-                continue
-            if _enemy_pixel(hsv, u + 20 * dx, v + 20 * dy):
-                continue
-            result.append(Head((u - _X) / _CW, (v - _Y) / _CH, key))
-    return result
-
-
-def _grid_enemy_heads(
-    samples: np.ndarray,
-    families: tuple[tuple[set[Cell], np.ndarray], ...],
-    existing: list[Head],
-) -> list[Head]:
-    """按敌蛇色系分别在格子掩膜上找度为 1 的头部端点，避免不同色敌蛇相贴时互相干扰。"""
-    opp = {"w": "s", "s": "w", "a": "d", "d": "a"}
-    known = [head.next_cell for head in existing]
-    extra: list[Head] = []
-    for cells, head_px in families:
-        head_cells = _cells(head_px.sum(2) >= 6) & cells
-        for x, y in head_cells:
-            nbs = [k for k, (dx, dy) in DIRECTIONS.items() if (x + dx, y + dy) in cells]
-            if len(nbs) != 1:
-                continue
-            if any(abs(x - kx) + abs(y - ky) <= 1 for kx, ky in known):
-                continue
-            known.append((x, y))
-            extra.append(Head(float(x), float(y), opp[nbs[0]]))
-    return extra
+def _shades(
+    h: np.ndarray, s: np.ndarray, v: np.ndarray, families: tuple[tuple[str, set[Cell], np.ndarray], ...],
+) -> dict[Cell, tuple[str, float]]:
+    """敌蛇从头到尾是连续渐变色。只在蛇身像素内取平均，跨格的蛇头不会混进背景色。"""
+    shades: dict[Cell, tuple[str, float]] = {}
+    for name, cells, mask in families:
+        count = np.maximum(mask.sum(2), 1)
+        hue = (h * mask).sum(2) / count
+        # 紫红金的头部饱和度最高，深蓝的头部最暗，冰色的头部最白。
+        shade = ((v if name == "深蓝" else s) * mask).sum(2) / count
+        if name in {"深蓝", "冰"}:
+            shade = -shade
+        for x, y in cells:
+            kind = "粉" if name == "紫" and hue[y, x] >= 133 else name
+            shades[x, y] = (kind, float(shade[y, x]))
+    return shades
 
 
 def _gems(hsv: np.ndarray) -> set[Cell]:
@@ -197,7 +275,36 @@ def _gems(hsv: np.ndarray) -> set[Cell]:
     return gems
 
 
-def _bomb(hsv: np.ndarray) -> Cell | None:
+# 蛇身描边会伸进旁边的空格几个像素，四个方向不一样
+_EDGE = {"w": 4, "a": 5, "s": 6, "d": 5}
+
+
+def reach(ground: np.ndarray, cell: Cell, key: str) -> float:
+    """蛇朝 key 方向走进 cell，前沿伸进去了多深（格），整格看不到空地时为 1。"""
+    dx, dy = DIRECTIONS[key]
+    x, y = round(_X + _CW * cell[0]), round(_Y + _CH * cell[1])
+    # 沿行进方向的三条平行线，都从进入 cell 的那条边开始
+    lines = ground[y - 7 : y + 8 : 7, x - 16 : x + 17] if dx else ground[y - 16 : y + 17, x - 7 : x + 8 : 7].T
+    lines = lines[:, :: dx + dy] > 0
+    clear = lines[:, :-2] & lines[:, 1:-1] & lines[:, 2:]
+    if not clear.any(1).all():
+        return 1.0
+    return max(0.0, (float(np.median(clear.argmax(1))) - _EDGE[key]) / 33)
+
+
+def _mines(hsv: np.ndarray) -> list[tuple[float, float]]:
+    """尖刺雷是直径约两格的暗红球。"""
+    red = cv2.inRange(hsv, (165, 90, 110), (179, 255, 235)) | cv2.inRange(hsv, (0, 90, 110), (6, 255, 235))
+    red = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    mines = []
+    for x, y, w, h, area in cv2.connectedComponentsWithStats(red)[2][1:]:
+        if 34 <= w <= 75 and 34 <= h <= 75 and area > 900:
+            # 球的上缘有高光，不在暗红范围里，量出的中心偏下 0.2 格
+            mines.append(((x + w / 2 - _X) / _CW, (y + h / 2 - _Y) / _CH - 0.2))
+    return mines
+
+
+def _bomb(hsv: np.ndarray) -> tuple[float, float] | None:
     """清场球不断变色，用左上弧光和下方亮点的相对位置定位。"""
     white = cv2.inRange(hsv, (0, 0, 237), (179, 45, 255))
     arcs, dots = [], []
@@ -216,7 +323,7 @@ def _bomb(hsv: np.ndarray) -> Cell | None:
             # 排除彩虹蛇头的斜眼和闪光，球内没有蛇身的深色描边。
             core = hsv[max(0, v - 21):v + 22, max(0, u - 21):u + 22, 2]
             if np.count_nonzero(core < 160) <= 50:
-                return round((u - _X) / _CW), round((v - _Y) / _CH)
+                return (u - _X) / _CW, (v - _Y) / _CH
     return None
 
 
@@ -225,10 +332,13 @@ def read_board(hsv: np.ndarray, head: Head, *, tracked: set[Cell] | None = None)
     samples = hsv[_SY, _SX].reshape(ROWS, COLS, -1, 3)
     h, s, v = samples.transpose(3, 0, 1, 2)
     glow = ((h >= 175) | (h <= 1)) & (s < 110)
-    red = (((h >= 2) & (h <= 17)) | glow) & (s >= 40) & (v >= 222)
-    crimson = ((h >= 156) | (h <= 1)) & (s >= 110) & (v >= 222)
+    # 魔豆的光晕会把压在上面的红蛇染成橙红，但饱和度仍接近满值；玩家蛇身在这段色相里不超过 230。
+    lit_red = (h >= 2) & (h <= 8) & (s >= 240)
+    red = (((h >= 2) & (h <= 17) & ~lit_red) | glow) & (s >= 40) & (v >= 222)
+    crimson = ((((h >= 156) | (h <= 1)) & (s >= 110)) | lit_red) & (v >= 222)
     spike = ((h >= 172) | (h <= 4)) & (s >= 60) & (v >= 125) & (v <= 220)
-    purple = (h >= 110) & (h <= 155) & (s >= 90) & (v >= 190)
+    # 清场球的光晕会把紫蛇映得发白
+    purple = (h >= 110) & (h <= 155) & (((s >= 90) & (v >= 190)) | ((h >= 112) & (s >= 70) & (v >= 225) & (v < 250)))
     yellow = (h >= 18) & (h <= 32) & (s >= 238) & (v >= 242)
     body = _cells(red.sum(2) >= 13)
     if head.rainbow:
@@ -248,9 +358,10 @@ def read_board(hsv: np.ndarray, head: Head, *, tracked: set[Cell] | None = None)
     # 清场球的光晕会显著降低金蛇饱和度。金蛇填满整格，魔豆只占中心的菱形。
     lit_gold = (h >= 26) & (h <= 33) & (s >= 100) & (v >= 235)
     yellow_cells = _cells((yellow.sum(2) >= 6) | (lit_gold.sum(2) >= 15)) - body
-    # 第二波起会遇到深蓝长蛇（头部最暗）和浅蓝蛇（头部接近白色）。
-    navy = (h >= 106) & (h <= 125) & (s >= 85) & (s <= 170) & (v >= 45) & (v <= 120)
-    ice = (h >= 87) & (h <= 116) & (s >= 58) & (s <= 96) & (v >= 250)
+    # 第二波起会遇到深蓝长蛇（头部最暗，色相偏紫）和浅蓝蛇（头部接近白色）。
+    navy = (h >= 106) & (h <= 150) & (s >= 80) & (s <= 170) & (v >= 45) & (v <= 120)
+    # 冰蛇贴着红蛇时会映得偏紫、偏淡。
+    ice = (h >= 85) & (h <= 125) & (s >= 54) & (s <= 96) & (v >= 250)
     navy_cells = _cells(navy.sum(2) >= 10) - body
     ice_cells = _cells(ice.sum(2) >= 13) - body
     enemies = purple_cells | crimson_cells | yellow_cells | navy_cells | ice_cells
@@ -260,57 +371,38 @@ def read_board(hsv: np.ndarray, head: Head, *, tracked: set[Cell] | None = None)
     items = dict.fromkeys(green, "绿箭头") | dict.fromkeys(_gems(hsv), "宝石")
     items.update(dict.fromkeys(stars - enemies - body, "星星"))
     bomb = _bomb(hsv)
+    hidden: set[Cell] = set()
     if bomb is not None:
-        items[bomb] = "清场球"
-        enemies.discard(bomb)
-        body.discard(bomb)
+        u, w = bomb
+        near = {(x, y): (x - u) ** 2 + (y - w) ** 2 for y in range(ROWS) for x in range(COLS)}
+        # 球比一格大一圈，压在下面的看不见，看见的是球自己的颜色；旁边一圈会被光晕冲淡，看不出是不是空地
+        under = {cell for cell, d in near.items() if d < 0.8}
+        bare = _cells(((h >= 84) & (h <= 97) & (s >= 105) & (v >= 165)).sum(2) >= 13)
+        hidden = under | {cell for cell, d in near.items() if d < 4 and cell not in bare}
+        items[round(u), round(w)] = "清场球"
+        for cells in (enemies, body, purple_cells, crimson_cells, yellow_cells, navy_cells, ice_cells):
+            cells -= under
     beans -= items.keys() | body | enemies
     obstacles = _cells(((v < 160) | (s < 30)).sum(2) >= 12) - beans - items.keys()
-    obstacles |= _cells(spike.sum(2) >= 5)
+    spikes = _cells(spike.sum(2) >= 5)
+    obstacles |= spikes
+    # 灰块被旁边的冰蛇、彩虹照到时颜色会变，四个斜面的明暗图案不变。颜色还算灰的，图案差一点也认。
+    grey = ((h >= 100) & (h <= 135) & (s <= 95) & (v >= 125) & (v <= 218)).sum(2) >= 12
+    relief = v - v.mean(2, keepdims=True)
+    match = relief @ _BLOCK
+    obstacles |= _cells((match >= 45) & (match >= np.where(grey, 0.7, 0.87) * np.linalg.norm(relief, axis=2)))
     obstacles -= navy_cells
-    purple_head = ((h >= 123) & (h <= 130) & (s >= 164) & (v >= 210)) | (
-        (h >= 146) & (h <= 156) & (s >= 210) & (v >= 210)
-    )
-    crimson_head = ((h >= 177) | (h <= 2)) & (s >= 245) & (v >= 215)
-    yellow_head = (h >= 28) & (h <= 33) & (s >= 235) & (v >= 240)
-    s_med = np.median(s, axis=2)
-    families = (
-        (purple_cells, purple_head),
-        (crimson_cells, crimson_head),
-        (yellow_cells, yellow_head),
-        (navy_cells, navy & (v <= 67)),
-        (ice_cells, ice & (h <= 92) & (s <= 80)),
-    )
-    head_sets = tuple(_cells(head_px.sum(2) >= 6) & cells for cells, head_px in families)
-    heads: list[Head] = []
-    for enemy in _enemy_heads(hsv):
-        cx, cy = round(enemy.x), round(enemy.y)
-        dx, dy = DIRECTIONS[enemy.key]
-        # 只保留在所属色系内确为单向端点的像素级蛇头；若敌蛇折叠贴身，则用“头比脖子更饱和”区分真头与假头
-        match = next(
-            ((cells, hcells) for (cells, _), hcells in zip(families, head_sets) if (cx, cy) in cells),
-            None,
-        )
-        if match is None:
-            continue
-        family, hcells = match
-        # 蛇头跨格时前一格已经着色，中心还在后一格，端点检测应落在最前面的头格。
-        if (cx + dx, cy + dy) == enemy.next_cell and enemy.next_cell in family:
-            cx, cy = enemy.next_cell
-        if (cx + dx, cy + dy) in family or (cx - dx, cy - dy) not in family:
-            continue
-        deg = sum(1 for ddx, ddy in DIRECTIONS.values() if (cx + ddx, cy + ddy) in family)
-        if deg != 1:
-            nx, ny = cx - dx, cy - dy
-            if not (
-                (cx, cy) in hcells
-                and s_med[cy, cx] >= 235
-                and 215 <= s_med[ny, nx] <= s_med[cy, cx] - 5
-            ):
-                continue
-        heads.append(enemy)
-    heads.extend(_grid_enemy_heads(samples, families, heads))
-    return View(head, body, enemies, heads, beans, items, obstacles)
+    shades = _shades(h, s, v, (
+        ("紫", purple_cells, purple),
+        ("红", crimson_cells, crimson),
+        ("金", yellow_cells, yellow | lit_gold),
+        ("深蓝", navy_cells, navy),
+        ("冰", ice_cells, ice),
+    ))
+    # 弹字是白字，压在哪几格上，那几格的内容就看不准
+    covered = _cells(((s < 45) & (v >= 235)).sum(2) >= 3) | hidden
+    ground = cv2.inRange(hsv, (84, 105, 165), (97, 255, 255))
+    return View(head, body, enemies, beans, items, obstacles, shades, covered, _mines(hsv) if spikes else [], ground)
 
 
 def rainbow_segment(hsv: np.ndarray, cell: Cell) -> bool:

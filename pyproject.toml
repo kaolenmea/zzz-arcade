@@ -22,6 +22,7 @@ windows = [
 ]
 build = [
     "pyinstaller>=6.10",
+    "ziglang>=0.15",
 ]
 
 [project.scripts]

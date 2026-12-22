@@ -39,7 +39,8 @@ class BuildTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(self.build.main([]), 0)
         calls = self.run_command.call_args_list
-        python, ci, test, freeze, smoke, dist, setup = (call.args[0] for call in calls)
+        native, python, ci, test, freeze, smoke, dist, setup = (call.args[0] for call in calls)
+        self.assertTrue(native[-1].endswith("build_native.py"))
         self.assertIn("unittest", python)
         self.assertEqual(ci, ["npm.cmd", "ci"])
         self.assertEqual(test, ["npm.cmd", "test"])
@@ -48,7 +49,7 @@ class BuildTests(unittest.TestCase):
         backend = self.build.BUILD_DIR / "bundle/zzz-arcade-backend/zzz-arcade-backend.exe"
         self.assertEqual(smoke, [str(backend), "--check"])
         self.assertEqual(dist, ["npm.cmd", "run", "dist:dir"])
-        for i in (1, 2, 5):
+        for i in (2, 3, 6):
             self.assertEqual(calls[i].kwargs["cwd"], ROOT / "client")
         self.assertTrue(all(call.kwargs["check"] for call in calls))
         self.assertEqual(setup[0], str(self.compiler))

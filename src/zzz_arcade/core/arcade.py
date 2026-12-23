@@ -115,6 +115,14 @@ def achievement_counter(img, r, title: str, total: int = 30) -> int:
     return int(matched.group(1))
 
 
+def goal_name(text: str, goals: Collection[str]) -> str | None:
+    """把识别出的文字对到成就表里的名字；生僻字会认错（如「梦魇」读成「梦魔」），允许唯一一个只差一字的名字。"""
+    if text in goals:
+        return text
+    close = [name for name in goals if len(name) == len(text) and sum(a != b for a, b in zip(name, text)) == 1]
+    return close[0] if len(close) == 1 else None
+
+
 def scan_achievements(
     g,
     r,
@@ -132,7 +140,7 @@ def scan_achievements(
     count = achievement_counter(img, r, title, total=total)
     earned: set[str] = set()
     if r.line(img, FIRST_CLAIM_BOX) == "领取":
-        earned = {name for _, name, value in achievement_rows(img, r) if value == "领取"}
+        earned = {goal_name(name, goals) or name for _, name, value in achievement_rows(img, r) if value == "领取"}
         if r.line(img, CLAIM_ALL_BOX) != "全部领取":
             raise Stop("成就领取按钮未识别")
         g.click(1700, 1029, 1.45)
@@ -159,8 +167,9 @@ def scan_achievements(
             return set(pending)
         for _, name, value in achievement_rows(img, r):
             # 成就进度斜杠偶尔会被 OCR 误读成 1/l/I/|（如 '67/90' 读成 '67190'）
-            if name in goals and re.fullmatch(r"\d+[/1lI|]\d+", value):
-                pending[name] = value
+            goal = goal_name(name, goals)
+            if goal and re.fullmatch(r"\d+[/1lI|]\d+", value):
+                pending[goal] = value
         if len(pending) >= total - count:
             break
         g.scroll()

@@ -185,10 +185,27 @@ def _tailless(cells: np.ndarray, center: np.ndarray, reach: float) -> np.ndarray
     return cells * ~tail[labels]
 
 
-def scan(field: np.ndarray, body: float, *, black: bool = False, feet: np.ndarray | None = None) -> Scene:
+def companions(field: np.ndarray) -> np.ndarray:
+    """盒壳要去撞的几名旅伴在哪（N×2，身体中心）：赌徒和二级电视头是暗红的，电视头是橙的，运动员认头带。"""
+    half = cv2.cvtColor(field[::2, ::2], cv2.COLOR_BGR2HSV)
+    red = cv2.inRange(half, (0, 120, 125), (3, 205, 200)) | cv2.inRange(half, (174, 120, 125), (180, 205, 200))
+    # 暴击的黄字连成一片时也是这个颜色，但比电视头小；赌徒脸上的亮处和头带一个颜色，圈到的还是 TA
+    orange, band = cv2.inRange(half, (14, 160, 150), (21, 215, 250)), cv2.inRange(half, (2, 135, 205), (8, 195, 245))
+    # 首领的血条也是橙红的
+    for left, top, right, bottom in BOSS_HUD:
+        for mask in (red, orange, band):
+            mask[top // 2 : bottom // 2 + 1, left // 2 : right // 2 + 1] = 0
+    found = []
+    for mask, low, high in ((red, 350, 1500), (orange, 600, 1500), (band, 75, 500)):
+        closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        found += [(2 * cx, 2 * cy) for *_, cx, cy in _blobs(closed, low, high) if not _in_hud(2 * cx, 2 * cy)]
+    return _points(found)
+
+
+def scan(field: np.ndarray, body: float, *, black: bool = False, cyan: bool = False, feet: np.ndarray | None = None) -> Scene:
     """识别一帧战斗画面里的主角、怪物、子弹和掉落物。
 
-    body 是主角体型的倍数，black 是主角自己黑不黑，feet 是推算的主角脚底，三角被挡住时用它。
+    body 是主角体型的倍数，black、cyan 是主角自己黑不黑、青不青，feet 是推算的主角脚底，三角被挡住时用它。
     """
     hsv = cv2.cvtColor(field, cv2.COLOR_BGR2HSV)
     marked = _under_triangle(hsv, body)
@@ -225,7 +242,12 @@ def scan(field: np.ndarray, body: float, *, black: bool = False, feet: np.ndarra
         venom &= cv2.compare(green, cv2.LUT(blue, _VENOM_GREEN), cv2.CMP_LE) & cv2.compare(red, cv2.LUT(blue, _VENOM_RED), cv2.CMP_GE)
     venom = _cells(venom)
     # 青怪闪白时颜色变淡，色相不变
-    teal = _cells(_seek(field, small, (80, 80, 0), (140, 140, 26), 64)) | _chunks(_cells(cv2.inRange(hsv, (85, 14, 150), (92, 115, 235))))
+    flash = _chunks(_cells(cv2.inRange(hsv, (85, 14, 150), (92, 115, 235))))
+    if cyan and here is not None:
+        # 绽壳的贝壳和闪白的青怪一个颜色。踢怪时身子一歪，壳会甩到身体中心外一百来像素
+        ys, xs = np.ogrid[: flash.shape[0], : flash.shape[1]]
+        flash[np.hypot((xs + 0.5) * CELL - here[0], (ys + 0.5) * CELL - here[1] + 45 * body) < 110 * body] = 0
+    teal = _cells(_seek(field, small, (80, 80, 0), (140, 140, 26), 64)) | flash
     plum = _cells(_seek(field, small, (45, 0, 65), (95, 28, 130), 64))
     # 两格并成一格，减少走位要算的点
     body, lump, quick = (

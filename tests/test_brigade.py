@@ -20,7 +20,7 @@ from zzz_arcade.games.brigade.goals import (
     ALL, CLEAR, DIFFICULTY, GIANT, GOLD, HEROES, MASTERY, ONE_LIFE, PARTY, SCORE, SPECIALIST, STAT, TITLE, UNLOCK, WAVE_12, Plan, schedule,
 )
 from zzz_arcade.games.brigade.shop import (
-    EGG_BOX, GOLD_BOX, PANEL_LAST, PRICES, Blocked, Price, Shop, _signed, read_count, read_price, shop_kind,
+    EGG_BOX, GOLD_BOX, PANEL_FIRST, PANEL_LAST, PRICES, Blocked, Price, Shop, _signed, read_count, read_price, shop_kind,
 )
 from zzz_arcade.games.brigade.stances import Stance
 from zzz_arcade.games.brigade.steering import CENTER, KEYS, MAGNET, SCROLL, Compass, choose
@@ -229,7 +229,7 @@ class BrigadeRecognitionTest(unittest.TestCase):
 
     def test_reads_purse_through_companions(self):
         # 只存了左上角金币和蛋那一小块
-        for name, counts in {"海盗挡金币": (62, 0), "少女挡金币": (198, 0), "飘字挡蛋数": (252, 0)}.items():
+        for name, counts in {"海盗挡金币": (62, 0), "少女挡金币": (198, 0), "飘字挡蛋数": (252, 0), "智造体挡金币": (64, 1)}.items():
             with self.subTest(name):
                 img = np.zeros((1080, 1920, 3), np.uint8)
                 img[150:270, 480:660] = cv2.imdecode(np.fromfile(SHOTS_DIR / f"{name}.png", np.uint8), cv2.IMREAD_COLOR)
@@ -313,6 +313,17 @@ class BrigadeRecognitionTest(unittest.TestCase):
             with self.subTest(name, what=what):
                 threats = scan(load_shot(name), 1).threats
                 self.assertFalse(((threats > (left, top)) & (threats < (right, bottom))).all(axis=1).any())
+
+    def test_a_cyan_hero_is_not_a_flashing_monster(self):
+        # 绽壳踢怪时身子歪向一边，贝壳甩到了身体外面
+        for cyan in (False, True):
+            with self.subTest(cyan=cyan):
+                scene = scan(load_shot("青身主角"), 1, cyan=cyan)
+                near = np.linalg.norm(scene.threats - (scene.me - (0, 45)), axis=1) < 110
+                self.assertNotEqual(near.any(), cyan)
+        # 旁边真的青怪不受影响
+        field = load_shot("青怪")
+        self.assertTrue(np.array_equal(scan(field, 1, cyan=True).threats, scan(field, 1).threats))
 
     def test_a_black_hero_is_not_a_monster_but_the_bull_beside_it_is(self):
         field = load_shot("黑身主角")
@@ -537,6 +548,39 @@ class BrigadeFloorTest(unittest.TestCase):
                 self.assertLess(abs(g.x - GATE[0]) + abs(g.y - GATE[1]), 40)
                 self.assertFalse(g.held)
 
+    def test_does_not_settle_halfway_after_misreading_the_rug(self):
+        # 真机上镜头还跟着主角走时认错过一次地毯，以为到了圈边，半路就把地毯位置定死
+        class Entrance(ShopFloor):
+            """从下面走进商店，走到圈边之前镜头一直跟着主角。"""
+
+            misread = True
+
+            def wait(self, seconds: float) -> None:
+                self.now += seconds
+
+            def scroll(self) -> float:
+                return max(0, self.y - GATE[1] - 20)
+
+            def player(self, field, body) -> Point | None:
+                me = super().player(field, body)
+                return me and Point(me.x, me.y - self.scroll())
+
+            def rug_corner(self, _field) -> Point:
+                corner = Point(self.CORNER.x, self.CORNER.y - self.scroll())
+                if self.misread and self.y < 345:
+                    self.misread = False
+                    return Point(corner.x, corner.y + 223)
+                return corner
+
+        g = Entrance(-400, 600)
+        floor = Floor(g, 1)
+        with patch.object(moves, "player", g.player), patch.object(moves, "card_open", return_value=False), \
+                patch.object(moves, "rug_corner", g.rug_corner), patch.object(moves, "monotonic", lambda: g.now):
+            floor.settle()
+        self.assertFalse(g.misread)
+        self.assertEqual(floor.corner, g.CORNER)
+        self.assertLess(abs(g.x - GATE[0]) + abs(g.y - GATE[1]), 40)
+
 
 class BrigadeRunnerTest(unittest.TestCase):
     def test_play_schedules_until_nothing_is_pending(self):
@@ -577,12 +621,27 @@ class BrigadeRunnerTest(unittest.TestCase):
             self.assertEqual(runner.inspect_goals(g, Mock()), set())
         self.assertNotIn(runner.DROP_SAVE, [call.args[:2] for call in g.click.call_args_list])
 
+    def test_confirms_again_when_the_exit_click_is_lost(self):
+        g = Mock()
+        pages = iter(["对局", "退出", "退出", "开始"])
+
+        def expect(g, r, *allowed):
+            page = next(pages)
+            if page not in allowed:
+                raise Stop(f"{page} 不在 {allowed}")
+            return page
+
+        with patch.object(runner, "expect", side_effect=expect), patch.object(runner, "open_achievements") as opened, patch.object(runner, "scan", return_value=set()):
+            self.assertEqual(runner.inspect_goals(g, Mock()), set())
+        self.assertEqual([call.args[:2] for call in g.click.call_args_list], [(1264, 628)] * 2)
+        self.assertEqual(opened.call_args.args[1], "开始")
+
     def test_the_queen_knows_how_much_is_left_from_the_very_first_wave(self):
         """TA 的命要用到底，后面还要打多久从第 1 波就要算对；无尽波次之间不回店，也要接着往下数。"""
         for wave, after, left in ((None, ["结算"], [340]), (10, ["商店", "战斗", "结算"], [340, 15, 0])):
             with (
                 self.subTest(wave), patch.object(runner, "read_stats", return_value=dict.fromkeys(STAT, 5) | {"寻宝": 0}), patch.object(runner, "fighting", return_value=True),
-                patch.object(runner, "fight") as fight, patch.object(runner, "after_wave", side_effect=after), patch.object(runner, "expect"),
+                patch.object(runner, "fight", return_value=False) as fight, patch.object(runner, "after_wave", side_effect=after), patch.object(runner, "expect"),
                 patch.object(runner, "result", return_value=(True, 1)), patch.object(runner, "wave_number", return_value=wave), patch.object(runner, "Shop") as shop,
                 patch.object(runner, "shop_around", side_effect=lambda shop, purse, log: purse.owned.update([strategy.ENDLESS])),
             ):
@@ -590,12 +649,83 @@ class BrigadeRunnerTest(unittest.TestCase):
                 runner.climb(Mock(), Mock(), Plan("卡牌皇后", 5), log=Mock())
             self.assertEqual([call.kwargs["rest"] for call in fight.call_args_list], left)
 
+    def test_rewinds_when_about_to_fall(self):
+        """快倒下就读档重来，回店里再出发；同一波只重来这么多次，过了一波重新数；第一波、无尽波次和卡牌皇后不重来。"""
+
+        def run(hero: str, wave: int, fled: list[bool], then: list[str]):
+            with (
+                patch.object(runner, "read_stats", return_value=dict.fromkeys(STAT, 5) | {"寻宝": 0}), patch.object(runner, "fighting", side_effect=[False] + [True] * 30),
+                patch.object(runner, "fight", side_effect=fled) as fight, patch.object(runner, "after_wave", side_effect=then), patch.object(runner, "expect"),
+                patch.object(runner, "result", return_value=(True, 1)), patch.object(runner, "rewind", return_value="商店") as rewind,
+                patch.object(runner, "wave_number", side_effect=[wave] * (1 + sum(fled)) + [wave + 1] * 30), patch.object(runner, "shop_around"), patch.object(runner, "Shop") as shop,
+            ):
+                shop.return_value.configure_mock(kind="商店", **{"leave.return_value": False})
+                self.assertEqual(runner.climb(Mock(), Mock(), Plan(hero, 5), log=Mock()), (True, 1))
+                return [call.kwargs["flee"] for call in fight.call_args_list], rewind.call_count
+
+        most = runner.RETRIES
+        self.assertEqual(run("大壶", 5, [True, False], ["结算"]), ([True, True], 1))
+        self.assertEqual(run("大壶", 5, [True] * most + [False, False], ["商店", "结算"]), ([True] * most + [False, True], most))
+        self.assertEqual(run("大壶", 10, [False], ["结算"]), ([False], 0))
+        self.assertEqual(run("卡牌皇后", 5, [False], ["结算"]), ([False], 0))
+
+    def test_the_first_wave_has_nothing_to_go_back_to(self):
+        with (
+            patch.object(runner, "read_stats", return_value=dict.fromkeys(STAT, 5)), patch.object(runner, "fighting", return_value=True), patch.object(runner, "expect"),
+            patch.object(runner, "fight", return_value=False) as fight, patch.object(runner, "after_wave", return_value="结算"), patch.object(runner, "result", return_value=(False, 1)),
+        ):
+            runner.climb(Mock(), Mock(), Plan("大壶", 5), log=Mock())
+        self.assertFalse(fight.call_args.kwargs["flee"])
+
+    def test_rewind_loads_the_save_and_never_drops_it(self):
+        for pages, back, last in (
+            (["退出", "开始", "存档", "对局"], "商店", runner.LOAD_SAVE),
+            (["退出", "退出", "电玩店", "开始", "存档", "对局"], "商店", runner.LOAD_SAVE),
+            (["结算"], "结算", None),
+            (["开始"], "开始", None),
+        ):
+            g, left = Mock(), iter(pages)
+
+            def expect(g, r, *allowed, left=left):
+                page = next(left)
+                self.assertIn(page, allowed)
+                return page
+
+            with self.subTest(pages), patch.object(runner, "expect", side_effect=expect):
+                self.assertEqual(runner.rewind(g, Mock()), back)
+                clicks = [call.args[:2] for call in g.click.call_args_list]
+                self.assertEqual(clicks[-1] if clicks else None, last)
+                self.assertNotIn(runner.DROP_SAVE, clicks)
+
+    def test_flees_only_at_low_health_with_time_to_go(self):
+        low, over = load_shot("残血"), np.zeros((1028, 1030, 3), np.uint8)
+        fine = load_shot("战斗弹幕")
+        # 八十点生命剩四成，还差三秒时撑得过去；时间还长就撑不住。真机盒壳第 7 波就这样白退过一次
+        self.assertTrue(pilot.doomed(0.38, 20))
+        self.assertFalse(pilot.doomed(0.38, 3))
+        self.assertTrue(pilot.doomed(0.15, 3))
+        self.assertFalse(pilot.doomed(0.45, 40))
+
+        def flees(shot: np.ndarray, flee: bool, left: float) -> bool:
+            g, r, clock = Mock(), Mock(), itertools.count()
+            g.frame.side_effect = lambda box=None: shot if next(clock) < 12 else over
+            r.number.return_value = None
+            with patch.object(pilot.Clock, "left", return_value=left), patch.object(pilot, "perf_counter", side_effect=itertools.count(0.0, 0.1)):
+                return pilot.fight(
+                    g, r, speed=0, haste=1, body=1, reach=1, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=False, flee=flee,
+                )
+
+        self.assertTrue(flees(low, True, 20.0))
+        self.assertFalse(flees(low, False, 20.0))
+        self.assertFalse(flees(low, True, 1.0))
+        self.assertFalse(flees(fine, True, 20.0))
+
     def leave_shop(self, plan: Plan, stats: dict[str, int]):
         """从商店接着打一局：离店时面板是 stats，之后一波就结算。"""
         with (
             patch.object(runner, "read_stats", side_effect=[dict.fromkeys(STAT, 5), stats]),
             patch.object(runner, "fighting", side_effect=[False, True]),
-            patch.object(runner, "fight"), patch.object(runner, "after_wave", return_value="结算"), patch.object(runner, "expect"),
+            patch.object(runner, "fight", return_value=False), patch.object(runner, "after_wave", return_value="结算"), patch.object(runner, "expect"),
             patch.object(runner, "result", return_value=(True, 1)), patch.object(runner, "wave_number", return_value=3),
             patch.object(runner, "shop_around"), patch.object(runner, "Shop") as shop,
         ):
@@ -609,6 +739,14 @@ class BrigadeRunnerTest(unittest.TestCase):
         self.assertEqual(self.leave_shop(both, dict.fromkeys(STAT, 14)), (True, 1))
         self.assertEqual(self.leave_shop(Plan("大壶", 5, ("不可撼动", MASTERY["大壶"])), dict.fromkeys(STAT, 15)), (True, 1))
         self.assertEqual(self.leave_shop(Plan("大壶", 3), dict.fromkeys(STAT, 999)), (True, 1))
+
+    def test_gives_up_a_hard_game_that_started_badly(self):
+        """第 3 波后还是一副开局家底就重开；家底像样、难度不到 5、没定过线的主角都接着打。"""
+        weak, strong = (dict.fromkeys(PANEL_FIRST | PANEL_LAST, amount) for amount in (1, 40))
+        self.assertIsNone(self.leave_shop(Plan("瓷偶", 5), weak))
+        self.assertEqual(self.leave_shop(Plan("瓷偶", 5), strong), (True, 1))
+        self.assertEqual(self.leave_shop(Plan("瓷偶", 4), weak), (True, 1))
+        self.assertEqual(self.leave_shop(Plan("大壶", 5), weak), (True, 1))
 
     def test_wave_number_waits_for_a_readable_frame(self):
         reader = Mock()

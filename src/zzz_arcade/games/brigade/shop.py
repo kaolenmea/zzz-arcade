@@ -70,6 +70,8 @@ def read_digits(img: np.ndarray, box: tuple[int, int, int, int], ink: np.ndarray
     marks = sorted((int(x), int(w), int(h)) for x, _, w, h, _ in stats[1:count] if h > 0.5 * (bottom - top))
     if not marks:
         return None
+    # 智造体的头和数字颜色相近，站在后面时挨着的两个字会连成一块。最宽的字也只有高的 0.77 倍，除「1」以外两个字至少 1.22 倍
+    marks = [half for x, w, h in marks for half in ([(x, w // 2, h), (x + w // 2, w - w // 2, h)] if w > 1.2 * h else [(x, w, h)])]
     amount = r.number(img, box)
     digits = [] if amount is None else list(str(amount))
     if len(digits) != len(marks):

@@ -58,15 +58,15 @@ class Floor:
     def settle(self) -> None:
         """走到圈边，等镜头停稳后定下地毯位置。圈边不会弹出信息卡，地毯没有遮挡。"""
         self.corner, self.settled = None, False
-        self.walk(GATE)
         last = None
         # 祭坛开张时画面会暗一下，看不清地毯，多等几次
         for _ in range(16):
+            # 路上会有一两帧认错地毯，以为已经走到，所以每次都看看还在不在圈边
+            self.walk(GATE)
             self.g.wait(0.2)
             now = rug_corner(self.g.frame(FIELD))
             if now and last and abs(now.x - last.x) + abs(now.y - last.y) <= 4:
                 self.corner, self.settled = now, True
-                self.walk(GATE)
                 return
             last = now
         raise Stop("商店的地毯位置一直在变")

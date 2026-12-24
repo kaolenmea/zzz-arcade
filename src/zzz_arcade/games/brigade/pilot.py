@@ -9,7 +9,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
-from .field import CELL, FIELD, HUD, Scene, boss_life, boss_spot, fighting, health, scan
+from .field import CELL, FIELD, HUD, Scene, boss_life, boss_spot, companions, fighting, health, scan
 from .moves import Keys
 from .stances import Stance
 from .steering import BASE_SPEED, BODY, KEYS, LAG, MAGNET, OPEN, SLOWEST, UNIT, Compass, choose
@@ -19,6 +19,16 @@ from .steering import BASE_SPEED, BODY, KEYS, LAG, MAGNET, OPEN, SLOWEST, UNIT, 
 CLOCK_BOX, LIFE_BOX = (455, 98, 575, 146), (222, 56, 290, 106)
 # 首领每两到四秒放一圈弹幕，子弹数的峰值按这么多秒慢慢忘掉
 CALM = 3.0
+# 怪离身体中心这么近才踢得到。踢一次要等约 0.8 秒，踢空了怪贴上来时就踢不出去；冷却里按键没有反应，可以一直连按。
+# 安比的全帧率录像里，80 到 110 像素踢得中，120 以外都踢空
+KICK = 110
+# 走过去撞一名旅伴算捡几枚金币，以及离多近就开始按。真机盒壳第 7 波按 12 枚、110 像素算时，30 秒只撞飞六七次，
+# 常停在 120 到 155 像素处不按键。这两个数还没有真机结果
+BUMP, BUMP_REACH = 24.0, 150
+# 生命低到这条线就算快倒下了：越临近结束线越低，只差两三秒时值得撑过去。每行是底线、离结束每多一秒加多少、最高到多少。
+# 拿真机难度 5 剩血到过四成半的 218 波回放，连同重来和倒下的代价，平均 259 秒过一波；一律四成要 422 秒，从不退要 441 秒。
+# 血条左端被头像挡着，见 health
+FLEE = (0.1, 0.03, 0.4)
 
 
 class Shots:
@@ -129,9 +139,9 @@ class Orders:
 
 
 class Skin:
-    """主角自己黑不黑。凝视汪、猫骑士的身体和小怪一个颜色，会被认成一只一直贴着身子的怪。"""
+    """主角自己是不是怪的颜色。凝视汪、猫骑士和小怪一样黑，绽壳的贝壳像闪白的青怪，会被认成一只一直贴着身子的怪。"""
 
-    # 开局这么多秒怪还离得远，这时身上就有黑点，那是主角自己
+    # 开局这么多秒怪还离得远，这时身上就有怪的颜色，那是主角自己
     LOOK = 1.0
     # 身体最远到离身体中心这么多像素
     REACH = 45.0
@@ -139,17 +149,19 @@ class Skin:
     def __init__(self, body: float) -> None:
         self.reach = self.REACH * body
         self.begin: float | None = None
-        self.frames = self.dark = 0
-        self.black = False
+        self.frames = self.dark = self.teal = 0
+        self.black = self.cyan = False
 
-    def watch(self, threats: np.ndarray, center: np.ndarray, now: float) -> None:
+    def watch(self, scene: Scene, center: np.ndarray, now: float) -> None:
         if self.begin is None:
             self.begin = now
         if now - self.begin < self.LOOK:
             self.frames += 1
-            self.dark += bool((np.linalg.norm(threats - center, axis=1) < self.reach).any())
+            own = np.linalg.norm(scene.threats - center, axis=1) < self.reach
+            self.dark += bool((own & ~scene.swift).any())
+            self.teal += bool((own & scene.swift).any())
         else:
-            self.black = 2 * self.dark > self.frames
+            self.black, self.cyan = 2 * self.dark > self.frames, 2 * self.teal > self.frames
 
 
 class Clock:
@@ -363,9 +375,15 @@ class Loot:
         return (items * (1, 1, self.UNIT, 1)).astype(np.float32)
 
 
-def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: Stance, rest: float | None, paying: bool, collector: bool) -> None:
-    """按主角的打法打完当前这一波。speed 是主角的速度属性，haste 是怪比平常快几倍，body 和 reach 是体型和吸取范围的倍数，
-    rest 见 Nerve，paying 和 collector 见 Loot。"""
+def doomed(life: float, left: float) -> bool:
+    """生命还剩 life（比例）、离这一波结束还有 left 秒时，算不算快倒下了。"""
+    floor, per_second, most = FLEE
+    return life <= min(most, floor + per_second * left)
+
+
+def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: Stance, rest: float | None, paying: bool, collector: bool, bumps: bool, flee: bool) -> bool:
+    """按主角的打法打完当前这一波。flee 表示快倒下时不硬撑，立刻返回 True，由外面退出重来；打完了返回 False。speed 是主角的速度属性，haste 是怪比平常快几倍，body 和 reach 是体型和吸取范围的倍数，
+    rest 见 Nerve，paying 和 collector 见 Loot。bumps 表示要一直去撞自己的旅伴。"""
     pace = BASE_SPEED * (1 + max(SLOWEST, speed) / 100)
     keys, shots, compass, charges, orders = Keys(g), Shots(), Compass(), Charges(), Orders()
     clock, nerve, loot, skin = Clock(), Nerve(rest), Loot(MAGNET * reach, paying, collector), Skin(body)
@@ -373,9 +391,9 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
     before = perf_counter()
     direction = 0
     storm = 0.0
-    kick_at = 0.0
     kicking = False
     quiet: float | None = None
+    low = 0
     look_at = 0.0
     try:
         while True:
@@ -390,7 +408,7 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
                 direction = 0
                 orders.add(direction, now)
                 if now - quiet > 0.6:
-                    return
+                    return False
                 continue
             quiet = None
             if now > look_at:
@@ -401,7 +419,7 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
                 # 上限不会是 0，读成 0 是数字被挡住了
                 if full:
                     nerve.read(full)
-            scene = scan(field, body, black=skin.black, feet=compass.feet())
+            scene = scan(field, body, black=skin.black, cyan=skin.cyan, feet=compass.feet())
             last = compass.spot
             compass.advance(orders.walked(before, now) * pace)
             storm *= exp((before - now) / CALM)
@@ -410,17 +428,27 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
             if scene.me is not None:
                 compass.correct(scene.me)
             feet, spot = compass.feet(), compass.spot
-            skin.watch(scene.threats, feet - (0, BODY), now)
+            skin.watch(scene, feet - (0, BODY), now)
             bullets = shots.update(scene, feet, now, spot - last)
             storm = max(storm, len(bullets))
             rush = charges.update(scene, feet - (0, BODY), spot - feet, now)
             life, left = health(field), clock.left(now)
             nerve.watch(life, now)
+            low = low + 1 if doomed(life, left) else 0
+            if flee and low >= 4:
+                return True
             loot.watch_boss(field, spot - feet, now)
             loot.update(scene, feet, spot - feet, now)
             mode, greed = stance.at_health(life, mode), nerve.greed(left, loot.boss_at is not None)
+            goods = loot.worth(life, left, greed)
+            mates = companions(field) if bumps else np.zeros((0, 2), np.float32)
+            beside = bool(len(mates)) and np.linalg.norm(mates - (feet - (0, BODY)), axis=1).min() < BUMP_REACH
+            if len(mates) and not beside:
+                # 身边没有能撞的才去找。旅伴的位置按脚底算，和地上的东西一样
+                price = np.tile(np.float32([BUMP * Loot.UNIT * greed, KICK * 0.8]), (len(mates), 1))
+                goods = np.vstack([goods, np.column_stack([mates + (0, BODY) + spot - feet, price])]).astype(np.float32)
             direction, nearest = choose(
-                scene, bullets, pace, direction, feet, spot, loot=loot.worth(life, left, greed),
+                scene, bullets, pace, direction, feet, spot, loot=goods,
                 greed=greed, stance=mode, charges=rush, drift=orders.walked(now, now + LAG) * pace, storm=storm,
                 boss=loot.boss_alive, haste=haste,
             )
@@ -429,9 +457,9 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
             if kicking:
                 g.release("j")
                 kicking = False
-            elif nearest < 150 and now - kick_at > 0.25:
+            elif nearest < KICK or beside:
                 g.hold("j")
-                kicking, kick_at = True, now
+                kicking = True
     finally:
         keys.stop()
         g.release("j")

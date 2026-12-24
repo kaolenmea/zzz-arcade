@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 import unittest
 from math import exp, isfinite, log, prod
 from unittest.mock import Mock, patch
@@ -414,6 +415,15 @@ class ValueTest(unittest.TestCase):
         purse = Purse(Plan("紫紫", 5, ("所向无敌",)), wave=5, life=40, stats={"分数倍率": 100})
         self.assertGreater(value(item(strategy.LAST_WAVE), purse), strategy.QUEST)
 
+    def test_only_judges_a_game_hopeless_after_the_third_and_fourth_waves(self):
+        """真机铠壳通关那局，第 2 波后的胜算在 12 局里垫底，太早下结论会扔掉能赢的局；打到第 5 波以后，重开省不下多少时间。"""
+        self.assertEqual([wave for wave in range(1, 10) if Purse(Plan("安比", 5), wave=wave, life=2).hopeless], [3, 4])
+        self.assertFalse(Purse(Plan("安比", 5, (ONE_LIFE,)), wave=3, life=2).hopeless)
+
+    def test_heroes_bought_by_the_guides_play_to_the_end(self):
+        for hero in ("盒壳", "滑滑", "卡牌国王"):
+            self.assertFalse(any(Purse(Plan(hero, 5), wave=wave, life=2).hopeless for wave in range(1, 10)), hero)
+
     def test_score_targets_value_the_multiplier_until_the_estimate_reaches_them(self):
         easy, hard = (Purse(Plan("阿工", 5, (goal,)), wave=5, life=40) for goal in (SCORE[50_000], SCORE[5_000_000]))
         sign = item(strategy.ENDLESS)
@@ -430,6 +440,47 @@ class ValueTest(unittest.TestCase):
         purse.take(item(strategy.LAST_WAVE), Price("生命", 1, True))
         self.assertEqual((purse.final, purse.waves_left), (6, 0))
         self.assertEqual(value(item("错乱日历"), purse), 0)
+
+    def test_guided_heroes_buy_only_what_is_on_the_list(self):
+        """照攻略买的主角，单子外的货算式再喜欢也不买；够了数、没到时候的也不买。"""
+
+        for hero in ("盒壳", "滑滑", "卡牌国王"):
+            purse = Purse(Plan(hero, 5), wave=5, life=30, gold=300, stats=PANEL)
+            for card in [item(name) for name in ITEMS] + [mate(name) for name in MATES if MATES[name].price]:
+                if card.name not in BUILDS[hero].menu:
+                    self.assertEqual(value(card, purse), 0, (hero, card.name))
+        shell = Purse(Plan("盒壳", 5), wave=1, life=14, gold=53, stats=PANEL)
+        self.assertEqual(value(mate("尖帽巫"), shell), 0)
+        shell.take(mate("运动员"), Price("金币", 24, True))
+        self.assertEqual(value(mate("运动员"), shell), 0)
+
+    def test_guided_heroes_take_on_companions_slowly(self):
+        """旅伴每名少 5 工资。真机盒壳第 3 店就凑齐三名电视头，第 7 波只剩 24 命；合成二级不多占人。"""
+
+        purse = Purse(Plan("盒壳", 5), wave=1, life=14, gold=53, stats=PANEL)
+        self.assertGreater(value(mate("电视头"), purse), 0)
+        purse.take(mate("电视头"), Price("金币", 25, True))
+        self.assertEqual(value(mate("电视头"), purse), 0)
+        purse.wave = 3
+        self.assertGreater(value(mate("运动员"), purse), 0)
+        purse.team["电视头"] = purse.owned["电视头"] = 2
+        self.assertGreater(value(mate("电视头"), purse), 0)
+
+    def test_shell_puts_income_and_dodging_first(self):
+        purse = Purse(Plan("盒壳", 5), wave=1, life=14, gold=53, stats=PANEL)
+        offers = [Offer(0, Price("金币", 18, True), item("砖头")), Offer(1, Price("金币", 8, True), item("怪草园")), Offer(2, Price("金币", 34, True), item("镀金戒指"))]
+        rates = strategy.look_ahead(purse, "商店", 1, 20, 1).rates
+        self.assertEqual({offer.card.name for offer in pick(offers, purse, rates)}, {"砖头", "怪草园"})
+
+    def test_anbi_puts_wages_first_in_the_early_shops(self):
+        """早早到手的工资要滚好几家店。只有试过的主角前几家店多看重进账，往后和别人一样。"""
+
+        self.assertEqual({hero for hero, build in BUILDS.items() if build.hoards}, {"安比"})
+        for wave, times in ((1, 3), (4, 2.5), (5, 1.5), (6, 1)):
+            purse = Purse(Plan("安比", 5), wave=wave, life=30, gold=60, stats=PANEL | {"工资": 20})
+            hoarding = strategy.worth(purse)
+            with patch.dict(BUILDS, {"安比": replace(BUILDS["安比"], hoards=False)}):
+                self.assertAlmostEqual(hoarding - strategy.worth(purse), (times - 1) * strategy._income(purse))
 
 
 class PurseTest(unittest.TestCase):
@@ -1399,7 +1450,7 @@ class ClimbTest(unittest.TestCase):
         seen = []
         with (
             patch.object(runner, "read_stats", side_effect=[before, grown, bought]) as read, patch.object(runner, "fighting", side_effect=[True, True]),
-            patch.object(runner, "fight"), patch.object(runner, "after_wave", side_effect=["商店", "结算"]), patch.object(runner, "expect"),
+            patch.object(runner, "fight", return_value=False), patch.object(runner, "after_wave", side_effect=["商店", "结算"]), patch.object(runner, "expect"),
             patch.object(runner, "result", return_value=(True, 1)), patch.object(runner, "wave_number", return_value=1), patch.object(runner, "Shop") as shop,
             patch.object(runner, "shop_around", side_effect=lambda place, purse, log: seen.append((place.kind, purse.current("幸运"), read.call_count))),
         ):

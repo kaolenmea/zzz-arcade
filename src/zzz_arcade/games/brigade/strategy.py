@@ -386,6 +386,14 @@ class Purse:
         return not self.plan.clearing and not self.quest
 
     @property
+    def hopeless(self) -> bool:
+        """难度 5 求通关，前几家店没凑出像样的家底，不如重开。"""
+        plan = self.plan
+        if not plan.clearing or plan.difficulty != 5 or plan.hero not in HOPE or self.wave not in (3, 4):
+            return False
+        return sum(_alive(self, wave) for wave in range(self.wave + 1, self.final + 1)) < HOPE[plan.hero][self.wave - 3]
+
+    @property
     def rest(self) -> float | None:
         """下一波打完以后还要打多少秒。只有卡牌皇后的生命是一条命用到底的，别人每波回满，是 None。"""
         return sum(SECONDS[self.wave + 1 : self.final]) if self.plan.hero == "卡牌皇后" else None
@@ -912,7 +920,7 @@ def _strength(purse: Purse, wave: int) -> Strength:
     # 卡牌皇后生命固定，不论多重的一下都只扣 1 点，护甲和回血都没用
     lives = life if hero == "卡牌皇后" else pool / blow
     edge = BASE_SPEED * (100 + max(SLOWEST, speed)) / (MONSTER_SPEED * (100 + max(SLOWEST, stat("怪物速度"))))
-    exposure = (1 - max(stat("闪避"), 0) / 100) * exp(0.006 * max(-60, stat("体型"))) * _outrun(edge, rung, _footing(purse))
+    exposure = build.bruised * (1 - max(stat("闪避"), 0) / 100) * exp(0.006 * max(-60, stat("体型"))) * _outrun(edge, rung, _footing(purse))
     return Strength(max(damage, 0.1), lives, exposure, edge)
 
 
@@ -1029,6 +1037,15 @@ LUCK = 0.5
 HOPELESS = 0.1
 # 必死无疑时活下来的把握（取对数），比还剩一丝血时的任何估计都低
 DOOMED = -100.0
+# 第几波后的店里，以后的进账再多看重几倍。早早到手的工资和寻宝要滚好几家店，拿整局模拟里每家店的家底和活到最后的把握回归出来的；
+# 模拟里通关把握 2.5% 涨到 3.8%（1024 局），能读档重来时涨得更多。只在 hoards 的主角上测过，没有真机数据
+EARLY = {1: 3, 2: 3, 3: 3, 4: 2.5, 5: 1.5}
+# 逛完第 3、4 波后的店，活到最后的把握（取对数）低于这条线就重开，省下的时间够多开几局。各主角起步差得多，各有各的线，
+# 大约扔掉最差的三成，按真机日志定。真机 8 名打过四局以上又通关了的，通关那局都不会被扔；
+# 第 2 波后还说不准，铠壳通关那局在 12 局里垫底。没列的主角打到底：盒壳、滑滑、卡牌国王改成照攻略买以后，算式的把握做不得准
+HOPE = {
+    "瓷偶": (-5.9, -6.2), "绽壳": (-6.3, -6.2), "铃": (-7.0, -7.5), "安比": (-8.5, -7.7),
+}
 
 
 def _care(purse: Purse) -> float:
@@ -1127,7 +1144,8 @@ def _shelves(purse: Purse) -> float:
 
 def worth(purse: Purse) -> float:
     """整份家底值多少第一波金币，不含手上的钱。"""
-    total = purse.build.thrift * _income(purse) + _ambition(purse, _urgency(purse)) + SHELF_WORTH * _shelves(purse)
+    thrift = purse.build.thrift * (EARLY.get(purse.wave, 1) if purse.build.hoards else 1)
+    total = thrift * _income(purse) + _ambition(purse, _urgency(purse)) + SHELF_WORTH * _shelves(purse)
     # 前几波本来就不难，早早买下的伤害和生存却一直带到最后，所以剩下的每一波都算上，越远的越轻
     total += _care(purse) * ALIVE_WORTH * sum(NEARER ** (wave - purse.wave - 1) * _alive(purse, wave) for wave in range(purse.wave + 1, purse.final + 1))
     for name, (count, extra) in purse.build.core.items():
@@ -1272,8 +1290,25 @@ def value(card: Card, purse: Purse) -> float:
     return max(0.0, _advantage(card, free, purse, worth(purse)) or 0) * purse.inflation
 
 
+def _listed(card: Card, purse: Purse) -> float | None:
+    """照单子买的主角，这件货值多少第一波金币。单子上没有的、买够了的、还没到时候的都不买。"""
+    name = identity(card)
+    count, times, since = purse.build.menu.get(name, (0, 0, 0))
+    if purse.owned[name] >= count or purse.wave < since:
+        return None
+    if card.companion:
+        # 旅伴每名少 5 工资，早早买多了后面没钱：头两家店连自带的只带两名，往后每隔一家店多带一名。合成二级的不占名额
+        if purse.companions >= (purse.wave + 3) // 2 and not purse.merging(card):
+            return None
+        return times * (UPGRADED if _upgraded(card) else MATES)[name].price
+    # 只在祭坛出的都是三级货，按三级货的标价算
+    return times * (ITEMS[name].price or 28)
+
+
 def _advantage(card: Card, price: Price, purse: Purse, before: float) -> float | None:
     """买下以后家底的变化，不许买的为 None。付的生命直接体现在生存里，金币和蛋另算。"""
+    if purse.build.menu and not purse.quest:
+        return _listed(card, purse)
     if _banned(card, purse):
         return None
     name = identity(card)

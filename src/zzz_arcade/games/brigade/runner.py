@@ -32,6 +32,8 @@ BANNER_BOX = (768, 300, 1156, 400)
 # 开始游戏时问要不要接着上次退出的那一局
 SAVE_BOX = (720, 504, 1192, 548)
 DROP_SAVE, LOAD_SAVE = (828, 628), (1126, 628)
+# 同一波最多读档重来几次，之后就打到底
+RETRIES = 8
 DIFFICULTY_ROWS = (276, 416, 556, 696, 836)
 
 
@@ -149,27 +151,70 @@ def answer_save(g, button: tuple[int, int], wait: float) -> None:
     g.click(*button, wait)
 
 
+def confirm_exit(g, r) -> str:
+    """在退出确认框上点「确认」，返回退到了哪一页。"""
+    g.click(1264, 628, 1.8)
+    state = expect(g, r, "退出", "开始", "电玩店")
+    if state == "退出":
+        # 真机上弹窗早已显示完，点下去偶尔也没反应
+        g.click(1264, 628, 1.8)
+        state = expect(g, r, "开始", "电玩店")
+    return state
+
+
+def rewind(g, r) -> str:
+    """快倒下时退出这一局再读档，回到离开上一家店的那一刻：买过的东西和剩下的钱都在，怪会重新来过。
+
+    倒下以后存档就没了。返回读档后的「商店」，或者慢了一步时所在的「结算」「开始」。
+    """
+    g.key("esc")
+    g.wait(1.2)
+    state = expect(g, r, "退出", "结算", "开始")
+    if state != "退出":
+        return state
+    if confirm_exit(g, r) == "电玩店":
+        g.click(1710, 1029, 0.9)
+        expect(g, r, "开始")
+    g.click(1710, 1029, 1.0)
+    expect(g, r, "存档")
+    answer_save(g, LOAD_SAVE, 1.5)
+    expect(g, r, "对局")
+    return "商店"
+
+
 def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] | None:
-    """从战斗或商店接着打到结算页，返回 (是否通关, 本次成绩)。不求通关的局把要追的都凑齐了就停在商店里，返回 None。"""
+    """从战斗或商店接着打到结算页，返回 (是否通关, 本次成绩)。不求通关的局把要追的都凑齐了，或者求通关的局眼看没戏了，就停在商店里，返回 None。快倒下时读档重来，没来得及退出就倒下了也返回 None。"""
     # wave 是打完了几波，新开的局一波都还没打
     purse = Purse(plan, wave=0)
     stats = read_stats(g, r)
     purse.read(stats)
+    retries = 0
     while True:
         fought = fighting(g.frame(FIELD))
         if fought:
             then = "战斗"
             while then == "战斗":
-                fight(
+                # 第一波之前没有店，无尽波次之间也没有；卡牌皇后的生命不回满，退回去还是那么多
+                flee = retries < RETRIES and 0 < purse.wave < WAVES[plan.difficulty] and purse.rest is None
+                fled = fight(
                     g, r, speed=stats["速度"], haste=purse.haste, body=purse.body, reach=purse.reach,
-                    stance=stance_for(plan.hero), rest=purse.rest, paying=purse.paying, collector=plan.hero == "老顽童",
+                    stance=stance_for(plan.hero), rest=purse.rest, paying=purse.paying, collector=plan.hero == "老顽童", bumps=purse.build.bumps, flee=flee,
                 )
+                if fled:
+                    retries += 1
+                    log(f"第 {purse.wave + 1} 波快倒下了，读档重来（第 {retries} 次）")
+                    then = rewind(g, r)
+                    continue
+                retries = 0
                 # 有无限路牌时，最后一波打完还会再开一次店，之后就不再有了
                 then = after_wave(g, r, endless=purse.wave >= WAVES[plan.difficulty])
                 purse.fought(purse.wave + 1)
             if then == "结算":
                 expect(g, r, "结算", timeout=10)
                 return result(g.frame(), r)
+            if then == "开始":
+                log("没来得及退出就倒下了")
+                return None
         purse.fought(wave_number(g, r))
         shop = Shop(g, r, purse.body)
         shop.arrive()
@@ -184,6 +229,10 @@ def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] |
                 purse.read(stats)
                 log(f"属性 {stats}")
                 if purse.finished:
+                    log("要追的都凑齐了，提前收工")
+                    return None
+                if purse.hopeless:
+                    log("胜算太低，重开")
                     return None
             if not shop.leave():
                 break
@@ -203,8 +252,7 @@ def inspect_goals(g, r, previous=None, *, log=None, on_progress=None) -> set[str
         g.wait(1.2)
         state = expect(g, r, "退出", "选角", "开始", "电玩店")
     if state == "退出":
-        g.click(1264, 628, 1.8)
-        state = expect(g, r, "开始", "电玩店")
+        state = confirm_exit(g, r)
     elif state == "成就":
         # 列表可能停在中间，重新进一次让它回到开头
         g.click(110, 50, 0.9)
@@ -249,9 +297,7 @@ def play(g, r, limit: int, ctx: RunContext) -> set[str]:
         if start(g, r, plan):
             outcome = climb(g, r, plan, log=ctx.log)
             played += 1
-            if outcome is None:
-                ctx.log(f"第 {played} 局  要追的都凑齐了，提前收工")
-            else:
+            if outcome is not None:
                 won, score = outcome
                 ctx.log(f"第 {played} 局结算  {'通关' if won else '阵亡'}  本次成绩={score}")
             attempts[plan] += 1

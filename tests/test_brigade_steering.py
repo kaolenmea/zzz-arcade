@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import unittest
+from itertools import chain, count, repeat
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
 from zzz_arcade.games.brigade import pilot
-from zzz_arcade.games.brigade.field import Scene
+from zzz_arcade.games.brigade.field import Scene, companions
 from zzz_arcade.games.brigade.pilot import Charges, Loot, Nerve, Orders, Shots, Skin
 from zzz_arcade.games.brigade.stances import Stance, stance_for
 from zzz_arcade.games.brigade.steering import BASE_SPEED, BODY, CENTER, KEYS, LAG, MAGNET, SCROLL, TOUCH, UNIT, Compass, choose
@@ -404,19 +407,23 @@ class SkinTest(unittest.TestCase):
     BODY = np.array([(476.0, 488.0), (500.0, 500.0), (524.0, 512.0)], np.float32)
     AWAY = np.array([(800.0, 500.0)], np.float32)
 
-    def black(self, opening, later) -> bool:
-        """开局一秒看到 opening，之后看到 later，最后认为主角黑不黑。"""
+    def skin(self, opening, later, swift: bool = False) -> tuple[bool, bool]:
+        """开局一秒看到 opening，之后看到 later，最后认为主角黑不黑、青不青。"""
         skin = Skin(1.0)
         for now in np.arange(0.0, 2.0, 0.03):
-            skin.watch(opening if now < Skin.LOOK else later, self.ME, now)
-        return skin.black
+            skin.watch(scene_of(opening if now < Skin.LOOK else later, swift=swift), self.ME, now)
+        return skin.black, skin.cyan
 
     def test_a_hero_is_black_when_dark_from_the_very_start(self):
         # 认出来以后，自己的身体就不在怪里了
-        self.assertTrue(self.black(np.vstack([self.BODY, self.AWAY]), self.AWAY))
+        self.assertEqual(self.skin(np.vstack([self.BODY, self.AWAY]), self.AWAY), (True, False))
 
-    def test_mobs_touching_other_heroes_do_not_make_them_black(self):
-        self.assertFalse(self.black(self.AWAY, self.BODY))
+    def test_a_hero_is_cyan_when_teal_from_the_very_start(self):
+        self.assertEqual(self.skin(np.vstack([self.BODY, self.AWAY]), self.AWAY, swift=True), (False, True))
+
+    def test_mobs_touching_other_heroes_do_not_colour_them(self):
+        for swift in (False, True):
+            self.assertEqual(self.skin(self.AWAY, self.BODY, swift), (False, False))
 
 
 class NerveTest(unittest.TestCase):
@@ -642,7 +649,7 @@ class FightTest(unittest.TestCase):
             patch.object(pilot, "scan", return_value=scene_of([(600, 400)], [False])), patch.object(pilot, "boss_life", return_value=None),
             patch.object(pilot, "choose", return_value=(1, 60.0)) as plan,
         ):
-            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=speed, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False)
+            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=speed, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=False, flee=False)
         return keys, plan
 
     def test_lets_go_of_the_kick_as_soon_as_the_wave_ends(self):
@@ -655,6 +662,59 @@ class FightTest(unittest.TestCase):
         for speed in (-100, -120):
             _, plan = self.fight(speed)
             self.assertGreater(plan.call_args.args[2], 0)
+
+    def test_saves_the_kick_until_monsters_are_in_reach(self):
+        """踢空也要等冷却，怪够得着才踢；够得着时隔帧连按，冷却一好就踢出去。"""
+        for gaps, kicks in (((140.0,) * 4, []), ((140.0, 90.0, 90.0, 90.0), [("按", "j"), ("松", "j"), ("按", "j")])):
+            with self.subTest(gaps):
+                g, keys = Mock(), []
+                g.frame.return_value = np.zeros((1028, 1030, 3), np.uint8)
+                g.hold.side_effect = lambda key: keys.append(("按", key))
+                g.release.side_effect = lambda key: keys.append(("松", key))
+                with (
+                    patch.object(pilot, "perf_counter", side_effect=(n / 30 for n in count(300))),
+                    patch.object(pilot, "fighting", side_effect=chain([True] * 4, repeat(False))),
+                    patch.object(pilot, "scan", return_value=scene_of([(600, 400)], [False])), patch.object(pilot, "boss_life", return_value=None),
+                    patch.object(pilot, "choose", side_effect=[(1, gap) for gap in gaps]),
+                ):
+                    pilot.fight(g, Mock(number=Mock(return_value=None)), speed=0, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=False, flee=False)
+                # 打完一波会再松两次
+                self.assertEqual([key for key in keys if key[1] == "j"][:len(kicks)], kicks)
+                self.assertEqual(keys.count(("按", "j")), kicks.count(("按", "j")))
+
+
+class BumpTest(unittest.TestCase):
+    """盒壳要一直去撞自己的旅伴。"""
+
+    def test_finds_the_three_companions(self):
+        """真机第 5 波：赌徒、电视头、运动员都在，暴击的黄字不能算。"""
+        picture = Path(__file__).parent / "testdata" / "brigade" / "盒壳和三名旅伴.jpg"
+        found = companions(cv2.imdecode(np.fromfile(picture, np.uint8), cv2.IMREAD_COLOR))
+        for spot in ((545, 398), (443, 285), (545, 455)):
+            self.assertLess(np.linalg.norm(found - spot, axis=1).min(), 40, spot)
+        self.assertTrue(all(spot[0] < 620 for spot in found), found)
+
+    def bump(self, mate):
+        g, keys = Mock(), []
+        g.frame.return_value = np.zeros((1028, 1030, 3), np.uint8)
+        g.hold.side_effect = keys.append
+        with (
+            patch.object(pilot, "perf_counter", side_effect=(n / 30 for n in count(300))),
+            patch.object(pilot, "fighting", side_effect=chain([True] * 4, repeat(False))),
+            patch.object(pilot, "scan", return_value=scene_of([], [])), patch.object(pilot, "boss_life", return_value=None),
+            patch.object(pilot, "companions", return_value=np.float32([mate])), patch.object(pilot, "choose", return_value=(0, 9999.0)) as plan,
+        ):
+            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=0, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=True, flee=False)
+        return keys, plan.call_args
+
+    def test_kicks_a_companion_beside_and_walks_to_one_afar(self):
+        feet = self.bump((0, 0))[1].args[4]
+        keys, call = self.bump(feet - (60, 45))
+        self.assertIn("j", keys)
+        self.assertEqual(len(call.kwargs["loot"]), 0)
+        keys, call = self.bump(feet - (300, 45))
+        self.assertNotIn("j", keys)
+        np.testing.assert_allclose(call.kwargs["loot"][0, :2] - call.args[5], (-300, 0), atol=1)
 
 
 class ChargesTrackerTest(unittest.TestCase):

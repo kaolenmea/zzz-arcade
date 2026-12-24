@@ -1,4 +1,4 @@
-"""用 ziglang 自带的 C++ 编译器构建蛇对蛇的前向推演库，产物放在 planner.py 旁边。"""
+"""用 ziglang 自带的 C++ 编译器构建蛇对蛇的前向推演库和怪奇旅伴的走位推演库，产物放在用它们的 Python 模块旁边。"""
 
 from __future__ import annotations
 
@@ -6,22 +6,26 @@ from pathlib import Path
 import subprocess
 import sys
 
-SNAKE_DIR = Path(__file__).resolve().parent.parent / "src" / "zzz_arcade" / "games" / "snake"
-LIBRARY = SNAKE_DIR / ("rollout.dll" if sys.platform == "win32" else "rollout.so")
+GAMES_DIR = Path(__file__).resolve().parent.parent / "src" / "zzz_arcade" / "games"
+# 源码、产物名和各自另加的参数，产物放在源码的上一层
+LIBRARIES = (
+    (GAMES_DIR / "snake" / "native" / "api.cpp", "rollout", ()),
+    # 每帧都要推演，浮点运算不许打乱顺序的话会慢一倍多
+    (GAMES_DIR / "brigade" / "native" / "beam.cpp", "beam", ("-ffast-math",)),
+)
 
 
 def main() -> int:
-    subprocess.run(
-        [
-            sys.executable, "-m", "ziglang", "c++", "-std=c++20", "-O3", "-mcpu=x86_64_v3",
-            "-shared", "-s", "-o", str(LIBRARY), str(SNAKE_DIR / "native" / "api.cpp"),
-        ],
-        check=True,
-    )
-    # Windows 上链接器会顺带生成用不到的导入库
-    for name in ("api.lib", "rollout.lib", "rollout.pdb"):
-        (SNAKE_DIR / name).unlink(missing_ok=True)
-    print(f"已生成 {LIBRARY}")
+    for source, name, extra in LIBRARIES:
+        library = source.parent.parent / (f"{name}.dll" if sys.platform == "win32" else f"{name}.so")
+        subprocess.run(
+            [sys.executable, "-m", "ziglang", "c++", "-std=c++20", "-O3", "-mcpu=x86_64_v3", *extra, "-shared", "-s", "-o", str(library), str(source)],
+            check=True,
+        )
+        # Windows 上链接器会顺带生成用不到的导入库
+        for left in (f"{source.stem}.lib", f"{name}.lib", f"{name}.pdb"):
+            library.with_name(left).unlink(missing_ok=True)
+        print(f"已生成 {library}")
     return 0
 
 

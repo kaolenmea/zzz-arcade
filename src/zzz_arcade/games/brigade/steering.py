@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 from itertools import pairwise
+from pathlib import Path
+import sys
 
 import cv2
 import numpy as np
@@ -25,16 +28,14 @@ SLOWEST = -80
 LAG = 0.042
 # 普通怪物、青色独眼怪和首领那样的大块头平时朝主角走的速度
 MONSTER_SPEED, SWIFT_SPEED, BOSS_SPEED = 135.0, 250.0, 200.0
-# 怪长时间追主角的平均速度，会被子弹打退，比短时间的慢
-HUNT_SPEED = 150.0
+# 躲的时候按小怪跑这么快推演，用走位模拟挑出来的
+HUNT_SPEED = 158.0
 # 主角身体中心在脚底上方多少
 BODY = 45
 # 身体中心与怪物采样点、子弹中心小于这个距离就会受伤
 TOUCH, HIT = 52.0, 50.0
 # 自己撞时小怪采样点在中心外十来像素，取 30 才能稳稳擦到又不钻深
 RAM_GAP = 30.0
-# 首领放整圈弹幕时离它越近弹缝越窄，真机上中心距离不到 350 像素时九成会挨打；离身体边缘这么远以后再远也没好处
-BOSS_REACH = 400.0
 # 躲不掉的一下的坏处。远离首领、追怪、捡金币加起来能到一两百，必须压过它们，否则会为了这些去挨打
 PERIL_COST = 1000.0
 # 离危险还差这么多像素以内也算一部分伤害，越远的将来越说不准，每秒再放宽一些
@@ -43,17 +44,13 @@ SOFT, BLUR = 10.0, 20.0
 WIDE, GRAZE = 60.0, 0.02
 # 冲撞时钻得太深、泡在怪堆里的坏处
 DEEP_COST, SOAK_COST = 30.0, 3.0
-# 其余坏处的权重，用离线模拟调出来的：贴近怪、靠近首领、贴边
-NEAR_COST, BOSS_COST, EDGE_COST = 0.15, 1.5, 3.0
-# 小怪多、打不过来的时候会越围越紧，要提前往空处走。几秒后身边 HERD_REACH 像素内有多少怪，坏处按平方涨，零星几只不用躲
-HERD_REACH, HERD_COST = 300.0, 0.03
-# 贴近怪的坏处随距离衰减的快慢
-NEAR_FADE = 90.0
+# 贴边的坏处，用离线模拟调出来的
+EDGE_COST = 3.0
 # 首领放整圈弹幕时画面里有这么多子弹。子弹少的时候不用躲大块头那么远，否则普通波会少捡一半金币
 STORM = 15.0
-# 离最近的怪超过 ENGAGE 像素就打不着，没有金币可捡；看不见怪时往地图中间走
-ENGAGE, ENGAGE_COST = 230.0, 3.0
-# 怪和金币挤在一起时，这么大一格只算一个点
+# 没有怪也没有东西可捡时往地图中间走
+HOME_COST = 3.0
+# 怪挤在一起时，这么大一格只算一个点
 SPARSE = 48
 # 走起来以后不轻易换方向，别的方向坏处要小这么多才换。来回扭等于没走，会被怪围上；太大又会顶着子弹硬走
 KEEP = 50.0
@@ -96,9 +93,6 @@ _FIRST = np.array([a for a, _, _ in PLANS])
 # 越远的将来越说不准；乘上时间间隔，让疏密不同的采样点权重一致
 _FADE = (0.9 ** TIMES).astype(np.float32)
 _WEIGHT = (_FADE * np.gradient(TIMES) * 10).astype(np.float32)
-# 推演怪追着跑用的时刻
-FAR = np.array([0.3, 0.9, 1.6, 2.5, 3.6, 4.8, 6.0], np.float32)
-_FAR_WEIGHT = (0.9 ** FAR * np.gradient(FAR) * 10).astype(np.float32)
 _CLOCK = np.concatenate([[0.0], TIMES]).astype(np.float32)
 # 躲避按时间一步步推演，每步 STEP 秒、横竖各走 STRIDE 格，共 STEPS 步。
 # 竖着的格子小一些，在格子上量出来的圆就是扁的，接近子弹真实的判定范围（半宽 50、半高 34）
@@ -114,6 +108,33 @@ _MOVES = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, tuple(2 * STRIDE + 1))
 _HOPS = np.rint(UNIT * STRIDE).astype(int) + _REACH
 # 直冲约半秒
 _RUSH = int(TIMES.searchsorted(0.5))
+
+# 躲的时候往前推这么多段，每段走几小步、每小步几秒；每个第一步各留几条最好的往下推
+LEG_STEPS = np.full(8, 3, np.int32)
+LEG_TIMES = np.array([0.1, 0.1, 0.133, 0.133, 0.17, 0.2, 0.25, 0.3], np.float32)
+BEAM_WIDTH = 5
+# 最多算多少处怪、多少处东西，和 beam.cpp 里的一样
+MOBS, GOODS = 96, 64
+# 坏处都折成枚数，各项的意思见 beam.cpp 的 Weights。idle 是照单测里躲首领的场面定的，其余是用走位模拟逐轮淘汰挑出来的
+WEIGHTS = dict(
+    hit=55.0, keep=7.8, turn=4.7, idle=0.5, touch=67.0, sigma=12.6, blur=9.9, slow=0.25, nova=0.25, decay=0.384, fade=0.1, crowd=0.36, crowd_reach=280.0,
+    wall=0.65, wall_reach=400.0, corner=1.9, pull=1.39, pull_reach=312.0, engage=3.0, engage_reach=230.0,
+)
+# 胆量每翻一倍，挨打的坏处变成 2 的负几次方倍；躲不掉一颗子弹的坏处
+CARE, PERIL_KITE = 0.365, 120.0
+
+
+class _Weights(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_float) for name in WEIGHTS]
+
+
+_BEAM = ctypes.CDLL(str(Path(__file__).with_name("beam.dll" if sys.platform == "win32" else "beam.so")))
+_FLOATS = np.ctypeslib.ndpointer(np.float32, flags="C")
+_BEAM.beam.restype = None
+_BEAM.beam.argtypes = [
+    ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_int, _FLOATS, ctypes.c_int, _FLOATS, ctypes.c_int, _FLOATS, ctypes.c_int,
+    _FLOATS, ctypes.c_int, _FLOATS, ctypes.POINTER(_Weights), np.ctypeslib.ndpointer(np.int32, flags="C"), _FLOATS, ctypes.c_int, ctypes.c_int, _FLOATS,
+]
 
 
 class Compass:
@@ -163,51 +184,24 @@ def _passing(body: np.ndarray, spots: np.ndarray) -> np.ndarray:
     return np.sqrt(((here + step * when.clip(0, 1)[..., None]) ** 2).sum(axis=3))
 
 
-def _hunt(spot: np.ndarray, speed: float, spots: np.ndarray, count: np.ndarray, reach: float) -> np.ndarray:
-    """怪一路跟着主角追，每种走法在 FAR 各时刻离它们有多近（走法 × 时刻），全部加在一起，离 reach 以外的不算。
-
-    从场地中间退到墙边再被逼进角落要五六秒，不看这么远就会一直往角落里退。只看最近的那只，躲它时会撞进别的怀里。
-    spots 是地图里的位置，count 是每个点代表几个采样点。
-    怪跑得更快时这里仍按平常的速度算：六秒里谁都围得上来，算进去只会一直贴着墙躲，模拟里挨打更多、捡得更少。
-    """
-    path = _walk(spot, speed, FAR) - np.array([0, BODY], np.float32)
-    x, y = np.repeat(spots.T[:, :, None], len(path), axis=2)
-    close = np.empty(path.shape[:2], np.float32)
-    for k, wait in enumerate(np.diff(FAR, prepend=0)):
-        dx, dy = path[:, k, 0] - x, path[:, k, 1] - y
-        gap = np.sqrt(dx * dx + dy * dy)
-        near = (gap - HUNT_SPEED * wait).clip(0)
-        rest = near / (gap + 1e-3)
-        x, y = path[:, k, 0] - dx * rest, path[:, k, 1] - dy * rest
-        close[:, k] = count @ (1 - near / reach).clip(0) ** 2
-    return close
-
-
 def _charges(body: np.ndarray, charges: np.ndarray) -> np.ndarray:
     """大块头直冲期间，身体边缘离主角还有多远。"""
     centers = charges[:, :2] + charges[:, 2:4] * _CLOCK[:_RUSH + 1, None, None]
     return (_passing(body[:, :_RUSH + 1], centers) - charges[:, 4]).min(axis=2)
 
 
-def _thin(spots: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """每格只留一个点，返回留下哪些、各代表几个。"""
-    _, keep, count = np.unique((spots // SPARSE).astype(int) @ (100, 1), return_index=True, return_counts=True)
-    return keep, count.astype(np.float32)
+def _peril(me: np.ndarray, spot: np.ndarray, speed: float, bullets: np.ndarray) -> np.ndarray:
+    """九个方向各走一步之后，再怎么走都躲不掉几颗子弹。
 
-
-def _peril(me: np.ndarray, spot: np.ndarray, speed: float, dangers: list[tuple[np.ndarray, float, float]]) -> np.ndarray:
-    """九个方向各走一步之后，再怎么走都躲不掉几下。
-
-    把周围划成格子，从最后一步倒推：每格的伤害是那一刻离危险有多近，加上下一步能走到的格子里最小的伤害，
+    把周围划成格子，从最后一步倒推：每格的伤害是那一刻离子弹有多近，加上下一步能走到的格子里最小的伤害，
     这样所有走走停停的走法都算到了。me 是身体中心在画面里的位置，spot 是脚底在地图里的位置。
-    dangers 每项是 时刻 × 目标 × 2 的位置、受伤的距离，以及每秒放宽多少。
     """
     cell = speed * RESERVE * STEP / STRIDE
-    # 外面多留一圈，圈外的危险影响不到能走到的格子
-    grid = [
-        (np.rint((spots - me) / cell).astype(int) + _REACH, radius, blur, int(np.ceil((radius + SOFT + blur) / cell[0])))
-        for spots, radius, blur in dangers
-    ]
+    fly = lambda times: bullets[:, :2] + bullets[:, 2:] * times[:, None, None]
+    # 子弹一步能飞三十多像素，半步时的位置也算上
+    cells = np.rint((np.concatenate([fly(_AHEAD), fly(_AHEAD - STEP / 2)], axis=1) - me) / cell).astype(int) + _REACH
+    # 外面多留一圈，圈外的子弹影响不到能走到的格子
+    rim = int(np.ceil((HIT + SOFT + BLUR) / cell[0]))
     left, top = np.ceil((LOW - spot) / cell).clip(-_REACH, 0).astype(int) + _REACH
     right, bottom = np.floor((HIGH - spot) / cell).clip(0, _REACH).astype(int) + _REACH
     walls = np.full(_SPAN[::-1], STEPS, np.float32)
@@ -219,15 +213,14 @@ def _peril(me: np.ndarray, spot: np.ndarray, speed: float, dangers: list[tuple[n
         far = STRIDE * (k + 1)
         (x0, y0), (x1, y1) = _REACH - far, _REACH + far + 1
         now = walls[y0:y1, x0:x1].copy()
-        for cells, radius, blur, rim in grid:
-            spots = cells[k] - _REACH + far + rim
-            wide, high = 2 * (far + rim) + 1
-            spots = spots[((spots >= 0) & (spots < (wide, high))).all(axis=1)]
-            if len(spots):
-                clear = np.ones((high, wide), np.uint8)
-                clear[spots[:, 1], spots[:, 0]] = 0
-                gap = cv2.distanceTransform(clear, cv2.DIST_L2, 3)[rim:-rim, rim:-rim] * cell[0] - radius
-                now += (1 - gap / (SOFT + blur * _AHEAD[k])).clip(0, 1) + GRAZE * (1 - gap / WIDE).clip(0, 1)
+        spots = cells[k] - _REACH + far + rim
+        wide, high = 2 * (far + rim) + 1
+        spots = spots[((spots >= 0) & (spots < (wide, high))).all(axis=1)]
+        if len(spots):
+            clear = np.ones((high, wide), np.uint8)
+            clear[spots[:, 1], spots[:, 0]] = 0
+            gap = cv2.distanceTransform(clear, cv2.DIST_L2, 3)[rim:-rim, rim:-rim] * cell[0] - HIT
+            now += (1 - gap / (SOFT + BLUR * _AHEAD[k])).clip(0, 1) + GRAZE * (1 - gap / WIDE).clip(0, 1)
         if ahead is not None:
             now += cv2.erode(ahead, _MOVES)[down:-down, across:-across]
         ahead = now
@@ -261,90 +254,36 @@ def _hold(
     return int(cost.argmin()), nearest
 
 
-def choose(
-    scene: Scene, bullets: np.ndarray, speed: float, last: int, feet: np.ndarray, spot: np.ndarray, *, loot: np.ndarray,
-    greed: float, stance: Stance, charges: np.ndarray | None, drift: np.ndarray, storm: float, boss: bool,
-    haste: float,
+def _ram(
+    scene: Scene, bullets: np.ndarray, speed: float, last: int, spot: np.ndarray, shift: np.ndarray, loot: np.ndarray, greed: float, haste: float,
 ) -> tuple[int, float]:
-    """返回 (方向序号, 最近怪物的距离)。
-
-    bullets 是 N×4 的位置和速度（像素/秒），feet 和 spot 是主角脚底在画面和地图里的位置，
-    loot 每行是一处掉落物在地图里的位置、捡到的好处和走到多近算到手，greed 是愿意为打怪冒多大险，stance 是按血量调整后的打法，charges 是直冲的大块头，
-    drift 是新按键生效之前主角还会走的位移，storm 是最近几秒画面里最多有几颗子弹，boss 是首领是不是还活着，
-    haste 是怪比平常快几倍，只用来推演眼前两秒。
-    """
-    # 画面坐标加上 shift 就是地图坐标
-    shift = spot - feet
-    # 从新按键生效的时刻推演
-    spot = (spot + drift).clip(LOW, HIGH)
-    feet = spot - shift
-    bullets = bullets + np.pad(bullets[:, 2:] * LAG, ((0, 0), (0, 2)))
-    if stance is Stance.HOLD:
-        return _hold(scene, bullets, charges, speed, spot, shift, haste)
+    """贴上去撞怪，擦到边就好，别钻进怪堆。"""
     path = _walk(spot, speed, TIMES) - shift
-    body = np.concatenate([np.broadcast_to(feet, (len(PLANS), 1, 2)), path], axis=1).astype(np.float32) - np.array([0, BODY], np.float32)
-    me = body[0, 0]
+    body = path - np.array([0, BODY], np.float32)
+    me = spot - shift - np.array([0, BODY], np.float32)
     cost = np.zeros(len(PLANS), np.float32)
-    dangers = []
     nearest = 9999.0
     if len(scene.threats):
-        threats, heavy = scene.threats, scene.heavy
-        away = me - threats
+        away = me - scene.threats
         gap = np.linalg.norm(away, axis=1)
         nearest = float(gap.min())
         toward = away / np.maximum(gap, 1)[:, None]
-        pace = np.where(heavy, BOSS_SPEED, np.where(scene.swift, SWIFT_SPEED, MONSTER_SPEED)) * haste
-        chase = lambda times: (threats + toward * np.minimum(pace * times[:, None], gap)[..., None]).astype(np.float32)
-        # 首领直冲或放出一圈弹幕时先撤，留出避让与穿过弹缝的空间。
-        if stance is not Stance.KITE and (
-            charges is not None
-            or (heavy.any() and len(bullets) >= 3 and np.count_nonzero(np.linalg.norm(bullets[:, :2] - me, axis=1) < 300) >= 3)
-        ):
-            stance = Stance.KITE
-        if stance is Stance.KITE:
-            # 碰到怪的距离比子弹大一点，把怪往主角推近这一点，就能和子弹放在一起推演
-            dangers.append((chase(_AHEAD + (TOUCH - HIT) / BOSS_SPEED), HIT, BLUR))
-            keep, count = _thin(threats)
-            d = _gaps(body[:, 1:], chase(TIMES)[:, keep])
-            cost += np.exp((TOUCH - d).clip(max=0) / NEAR_FADE) @ count @ _WEIGHT * NEAR_COST
-            big = heavy[keep]
-            if not big.all():
-                prey = d[:, :, ~big].min(axis=2)
-                cost += ((prey - ENGAGE).clip(0, 300) / 300) @ _WEIGHT * ENGAGE_COST * greed
-                # 首领活着时不算，不然会为了绕开小怪钻进它的弹幕里
-                if not boss:
-                    herd = _hunt(spot, speed, threats[keep[~big]] + shift, count[~big], HERD_REACH)
-                    cost += herd**2 @ _FAR_WEIGHT * HERD_COST
-            if big.any():
-                chased = _hunt(spot, speed, threats[keep[big]] + shift, count[big], BOSS_REACH) @ _FAR_WEIGHT
-                cost += chased * BOSS_COST * min(1.0, storm / STORM) ** 2
-        else:
-            near = np.argsort(gap)[:110]
-            d = _gaps(body[:, 1:], chase(TIMES)[:, near])
-            # 只算最近的身体边缘，避免大块头占几十个采样点、收益也放大几十倍。
-            closest = d.min(axis=2)
-            # 尽早够到一次就好，持续重叠只会多挨打。
-            miss = ((closest - RAM_GAP).clip(0) + DELAY * TIMES).min(axis=1)
-            cost -= 80 * TOUCH / (TOUCH + miss)
-            cost += (closest[:, :_RUSH] - RAM_GAP).clip(0).mean(axis=1) / 60
-            cost += ((closest < RAM_GAP - 10) * _FADE).max(axis=1) * DEEP_COST + (closest < TOUCH) @ _WEIGHT * SOAK_COST
-            # 同样能碰到怪，优先往身体外侧绕，免得被四周的怪堵住退路。
-            cost += ((TOUCH - d).clip(0) / TOUCH).sum(axis=2) @ _WEIGHT
+        pace = np.where(scene.heavy, BOSS_SPEED, np.where(scene.swift, SWIFT_SPEED, MONSTER_SPEED)) * haste
+        chase = (scene.threats + toward * np.minimum(pace * TIMES[:, None], gap)[..., None]).astype(np.float32)
+        d = _gaps(body, chase[:, np.argsort(gap)[:110]])
+        # 只算最近的身体边缘，避免大块头占几十个采样点、收益也放大几十倍。
+        closest = d.min(axis=2)
+        # 尽早够到一次就好，持续重叠只会多挨打。
+        miss = ((closest - RAM_GAP).clip(0) + DELAY * TIMES).min(axis=1)
+        cost -= 80 * TOUCH / (TOUCH + miss)
+        cost += (closest[:, :_RUSH] - RAM_GAP).clip(0).mean(axis=1) / 60
+        cost += ((closest < RAM_GAP - 10) * _FADE).max(axis=1) * DEEP_COST + (closest < TOUCH) @ _WEIGHT * SOAK_COST
+        # 同样能碰到怪，优先往身体外侧绕，免得被四周的怪堵住退路。
+        cost += ((TOUCH - d).clip(0) / TOUCH).sum(axis=2) @ _WEIGHT
     elif not len(loot):
-        cost += np.linalg.norm(path + shift - (LOW + HIGH) / 2, axis=2) / 800 @ _WEIGHT * ENGAGE_COST * greed
+        cost += np.linalg.norm(path + shift - (LOW + HIGH) / 2, axis=2) / 800 @ _WEIGHT * HOME_COST * greed
     if len(bullets):
-        fly = lambda times: bullets[:, :2] + bullets[:, 2:] * times[:, None, None]
-        # 子弹一步能飞三十多像素，半步时的位置也算上
-        shots = np.concatenate([fly(_AHEAD), fly(_AHEAD - STEP / 2)], axis=1)
-        if dangers:
-            shots = np.concatenate([shots, dangers.pop()[0]], axis=1)
-        dangers.append((shots, HIT, BLUR))
-    if charges is not None:
-        for x, y, vx, vy, radius in charges:
-            rush = np.array([x, y]) + np.array([vx, vy]) * np.minimum(_AHEAD + LAG, 0.5)[:, None]
-            dangers.append((rush[:, None], radius + TOUCH, BLUR))
-    if dangers:
-        cost += _peril(me, spot, speed, dangers)[_FIRST] * PERIL_COST
+        cost += _peril(me, spot, speed, bullets)[_FIRST] * PERIL_COST
     end = path[:, -1] + shift
     # 贴边容易被围住，角落两边都算
     cost += ((EDGE - np.minimum(end - LOW, HIGH - end)).clip(0) / EDGE).sum(axis=1) * EDGE_COST
@@ -355,3 +294,67 @@ def choose(
     if last:
         cost -= KEEP * (_FIRST == last)
     return int(_FIRST[cost.argmin()]), nearest
+
+
+def _kite(
+    scene: Scene, bullets: np.ndarray, charges: np.ndarray | None, speed: float, last: int, spot: np.ndarray, shift: np.ndarray,
+    loot: np.ndarray, greed: float, storm: float, haste: float,
+) -> tuple[int, float]:
+    """躲着怪捡东西。推演四秒多，怪跟着推演中的主角跑，所以看得出往哪边绕能把它们甩在身后。"""
+    me = spot - shift - np.array([0, BODY], np.float32)
+    mobs = np.zeros((0, 5), np.float32)
+    nearest = 9999.0
+    if len(scene.threats):
+        gap = np.linalg.norm(me - scene.threats, axis=1)
+        nearest = float(gap.min())
+        pace = np.where(scene.heavy, BOSS_SPEED, np.where(scene.swift, SWIFT_SPEED, HUNT_SPEED)) * haste
+        order = np.argsort(gap)
+        # 每格留离主角最近的那个点，先算近的
+        _, keep, count = np.unique((scene.threats[order] // SPARSE).astype(int) @ (100, 1), return_index=True, return_counts=True)
+        near = np.argsort(keep)[:MOBS]
+        keep = order[keep[near]]
+        mobs = np.column_stack([scene.threats[keep] + shift, count[near], pace[keep], scene.heavy[keep]]).astype(np.float32)
+    shots = np.column_stack([bullets[:, :2] + shift, bullets[:, 2:]]).astype(np.float32)
+    rushes = np.zeros((0, 5), np.float32)
+    if charges is not None:
+        rushes = np.array(charges, np.float32)
+        rushes[:, :2] += shift + rushes[:, 2:4] * LAG
+    if len(loot):
+        # 先算值得去的。胆量已经乘在好处里，这里除掉，改成越胆大越不在乎挨打
+        loot = loot[np.argsort(-loot[:, 2] / (np.linalg.norm(loot[:, :2] - spot, axis=1) + 300))[:GOODS]] / np.float32([1, 1, 2.5 * greed, 1])
+    bold = greed**-CARE
+    weights = _Weights(**WEIGHTS | {"hit": WEIGHTS["hit"] * bold, "nova": WEIGHTS["nova"] * min(1.0, storm / STORM)})
+    cost = np.empty(9, np.float32)
+    _BEAM.beam(
+        *map(float, spot), speed, last, mobs, len(mobs), shots, len(shots), rushes, len(rushes), loot.astype(np.float32), len(loot),
+        np.concatenate([LOW, HIGH]), weights, LEG_STEPS, LEG_TIMES, len(LEG_STEPS), BEAM_WIDTH, cost,
+    )
+    if len(bullets):
+        # 一段有 0.3 秒，太粗，钻不过弹缝，眼前一秒的子弹再细算一遍
+        cost += _peril(me, spot, speed, bullets) * PERIL_KITE * bold
+    return int(cost.argmin()), nearest
+
+
+def choose(
+    scene: Scene, bullets: np.ndarray, speed: float, last: int, feet: np.ndarray, spot: np.ndarray, *, loot: np.ndarray,
+    greed: float, stance: Stance, charges: np.ndarray | None, drift: np.ndarray, storm: float, haste: float,
+) -> tuple[int, float]:
+    """返回 (方向序号, 最近怪物的距离)。
+
+    bullets 是 N×4 的位置和速度（像素/秒），feet 和 spot 是主角脚底在画面和地图里的位置，
+    loot 每行是一处掉落物在地图里的位置、捡到的好处和走到多近算到手，greed 是愿意为打怪冒多大险，stance 是按血量调整后的打法，charges 是直冲的大块头，
+    drift 是新按键生效之前主角还会走的位移，storm 是最近几秒画面里最多有几颗子弹，haste 是怪比平常快几倍。
+    """
+    # 画面坐标加上 shift 就是地图坐标
+    shift = spot - feet
+    # 从新按键生效的时刻推演
+    spot = (spot + drift).clip(LOW, HIGH)
+    bullets = bullets + np.pad(bullets[:, 2:] * LAG, ((0, 0), (0, 2)))
+    if stance is Stance.HOLD:
+        return _hold(scene, bullets, charges, speed, spot, shift, haste)
+    me = spot - shift - np.array([0, BODY], np.float32)
+    # 首领直冲或放出一圈弹幕时先撤，留出避让与穿过弹缝的空间
+    ring = scene.heavy.any() and np.count_nonzero(np.linalg.norm(bullets[:, :2] - me, axis=1) < 300) >= 3
+    if stance is Stance.KITE or charges is not None or ring:
+        return _kite(scene, bullets, charges, speed, last, spot, shift, loot, greed, storm, haste)
+    return _ram(scene, bullets, speed, last, spot, shift, loot, greed, haste)

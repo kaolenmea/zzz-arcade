@@ -73,7 +73,7 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
         shots = np.array(bullets, np.float32).reshape(-1, 4)
         way, _ = choose(
             scene or scene_of(), shots, speed, 0, compass.feet(), compass.spot,
-            loot=NOTHING, greed=greed, stance=stance, charges=charges, drift=np.zeros(2, np.float32), storm=storm, boss=False, haste=1.0,
+            loot=NOTHING, greed=greed, stance=stance, charges=charges, drift=np.zeros(2, np.float32), storm=storm, haste=1.0,
         )
         return KEYS[way]
 
@@ -87,7 +87,7 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
             coin = np.array([[*(compass.spot + (reach, -25)), 5.0, MAGNET / 2]], np.float32)
             direction, _ = choose(
                 mob, np.zeros((0, 4), np.float32), 305.0, 0, compass.feet(), compass.spot, loot=coin, greed=2.0, stance=Stance.KITE,
-                charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=haste,
+                charges=None, drift=np.zeros(2, np.float32), storm=0.0, haste=haste,
             )
             return KEYS[direction]
 
@@ -105,7 +105,7 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
             shots = np.array(bullets, np.float32).reshape(-1, 4)
             direction, _ = choose(
                 scene_of(), shots, 305.0, KEYS.index(last), compass.feet(), compass.spot, loot=loot, greed=2.0, stance=Stance.KITE,
-                charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+                charges=None, drift=np.zeros(2, np.float32), storm=0.0, haste=1.0,
             )
             return KEYS[direction]
 
@@ -124,7 +124,10 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
     def test_ram_approaches_boss_instead_of_fleeing_to_560px(self):
         me = CENTER - np.array([0, BODY], np.float32)
         boss = boss_blob(me[0] + 380, me[1])
-        self.assertIn("a", self.go(Stance.KITE, scene_of(boss, [True] * len(boss))))
+        # 躲的时候往哪边绕都行，不迎上去、也不站着等
+        away = self.go(Stance.KITE, scene_of(boss, [True] * len(boss)))
+        self.assertNotIn("d", away)
+        self.assertNotEqual(away, "")
         self.assertIn("d", self.go(Stance.RAM, scene_of(boss, [True] * len(boss))))
 
     def test_ram_closes_in_until_bodies_touch(self):
@@ -136,7 +139,7 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
             scene = scene_of([mob - (compass.spot - feet)], [False])
             direction, nearest = choose(
                 scene, np.zeros((0, 4), np.float32), 360.0, direction, feet, compass.spot,
-                loot=NOTHING, greed=2.0, stance=Stance.RAM, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+                loot=NOTHING, greed=2.0, stance=Stance.RAM, charges=None, drift=np.zeros(2, np.float32), storm=0.0, haste=1.0,
             )
             best = min(best, nearest)
             compass.advance(UNIT[direction] * 360.0 * dt)
@@ -170,7 +173,24 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
         me = CENTER - np.array([0, BODY], np.float32)
         boss = boss_blob(me[0] + 320, me[1])
         retreated = Stance.RAM.at_health(0.5, Stance.RAM)
-        self.assertIn("a", self.go(retreated, scene_of(boss, [True] * len(boss))))
+        self.assertNotIn("d", self.go(retreated, scene_of(boss, [True] * len(boss))))
+        # 往哪边退都行，首领每秒 130 像素追过来，一秒后要比原地不动离得远，三秒内没被碰到
+        compass = Compass()
+        at, body, direction, closest = compass.spot - (0, BODY) + (320, 0), np.array(boss_blob(0, 0)), 0, 9999.0
+        for tick in range(96):
+            points = at + body - np.clip(compass.spot - CENTER, 0, SCROLL)
+            points = points[((points > 0) & (points < 1028)).all(axis=1)]
+            direction, nearest = choose(
+                scene_of(points, [True] * len(points)), np.zeros((0, 4), np.float32), 360.0, direction, compass.feet(), compass.spot,
+                loot=NOTHING, greed=2.0, stance=retreated, charges=None, drift=np.zeros(2, np.float32), storm=0.0, haste=1.0,
+            )
+            closest = min(closest, nearest)
+            compass.advance(UNIT[direction] * 360.0 / 32)
+            away = compass.spot - (0, BODY) - at
+            if tick == 31:
+                self.assertGreater(np.linalg.norm(away), 320 - 130 + 100)
+            at = at + away / np.linalg.norm(away) * 130 / 32
+        self.assertGreater(closest, TOUCH)
 
     def test_hold_stands_still_without_immediate_danger(self):
         me = CENTER - np.array([0, BODY], np.float32)
@@ -216,7 +236,7 @@ class DodgeTest(unittest.TestCase):
             last = compass.spot
             direction, _ = choose(
                 scene, tracks, speed, direction, compass.feet(), compass.spot, loot=NOTHING, greed=2.0,
-                stance=Stance.KITE, charges=None, drift=orders.walked(now, now + LAG) * speed, storm=float(len(tracks)), boss=False, haste=1.0,
+                stance=Stance.KITE, charges=None, drift=orders.walked(now, now + LAG) * speed, storm=float(len(tracks)), haste=1.0,
             )
             orders.add(direction, now)
             for part in range(4):
@@ -276,7 +296,7 @@ class DodgeTest(unittest.TestCase):
                     points = points[((points > 0) & (points < 1028)).all(axis=1)]
                     direction, nearest = choose(
                         scene_of(points, [True] * len(points)), np.zeros((0, 4), np.float32), pace, direction, compass.feet(),
-                        compass.spot, loot=NOTHING, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=15.0, boss=True, haste=1.0,
+                        compass.spot, loot=NOTHING, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=15.0, haste=1.0,
                     )
                     closest = min(closest, nearest)
                     compass.advance(UNIT[direction] * pace * frame)
@@ -300,7 +320,7 @@ class DodgeTest(unittest.TestCase):
                     points = points[((points > 0) & (points < 1028)).all(axis=1)]
                     direction, nearest = choose(
                         scene_of(points, [False] * len(points)), np.zeros((0, 4), np.float32), pace, direction, compass.feet(),
-                        compass.spot, loot=NOTHING, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+                        compass.spot, loot=NOTHING, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=0.0, haste=1.0,
                     )
                     closest = min(closest, nearest)
                     compass.advance(UNIT[direction] * pace * frame)
@@ -321,7 +341,7 @@ class DodgeTest(unittest.TestCase):
         for storm in (0.0, 15.0):
             way, _ = choose(
                 scene_of(boss, [True] * len(boss)), np.zeros((0, 4), np.float32), BASE_SPEED, 0, CENTER, CENTER + SCROLL / 2,
-                loot=coins, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=storm, boss=True, haste=1.0,
+                loot=coins, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=storm, haste=1.0,
             )
             keys[storm] = KEYS[way]
         self.assertIn("d", keys[0.0])
@@ -337,7 +357,7 @@ class DodgeTest(unittest.TestCase):
             way, _ = choose(
                 scene_of(mobs, [False] * len(mobs)), np.zeros((0, 4), np.float32), BASE_SPEED, 0, CENTER, CENTER + SCROLL / 2,
                 loot=np.array([(x + 200, y - 25, 40.0, grab)], np.float32), greed=2.0, stance=Stance.KITE, charges=None,
-                drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+                drift=np.zeros(2, np.float32), storm=0.0, haste=1.0,
             )
             ways[grab] = KEYS[way]
         self.assertNotIn("d", ways[MAGNET])
@@ -544,7 +564,7 @@ class LootTest(unittest.TestCase):
         self.assertGreater(items[0, 2], 10 * Loot.UNIT)
         way, _ = choose(
             scene_of(), np.zeros((0, 4), np.float32), BASE_SPEED, 0, CENTER, self.MIDDLE + CENTER, loot=items, greed=1.0, stance=Stance.KITE,
-            charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+            charges=None, drift=np.zeros(2, np.float32), storm=0.0, haste=1.0,
         )
         self.assertIn("d", KEYS[way])
         # 走到跟前打开了，画面上就没有了

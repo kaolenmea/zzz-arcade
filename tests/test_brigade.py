@@ -472,7 +472,7 @@ class BrigadeSteeringTest(unittest.TestCase):
         shots = np.array(bullets, np.float32).reshape(-1, 4)
         way, _ = choose(
             scene or scene_of(), shots, 320.0, 0, compass.feet(), compass.spot, loot=np.array(loot, np.float32).reshape(-1, 4),
-            greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+            greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=0.0, haste=1.0,
         )
         return KEYS[way]
 

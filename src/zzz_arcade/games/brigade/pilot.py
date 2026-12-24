@@ -450,7 +450,7 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
             direction, nearest = choose(
                 scene, bullets, pace, direction, feet, spot, loot=goods,
                 greed=greed, stance=mode, charges=rush, drift=orders.walked(now, now + LAG) * pace, storm=storm,
-                boss=loot.boss_alive, haste=haste,
+                haste=haste,
             )
             keys.steer(KEYS[direction])
             orders.add(direction, now)

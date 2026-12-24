@@ -7,5 +7,6 @@ build/
 dist/
 *.egg-info/
 src/zzz_arcade/games/snake/rollout.*
+src/zzz_arcade/games/brigade/beam.*
 .pytest_cache/
 .ruff_cache/

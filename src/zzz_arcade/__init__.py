@@ -2,4 +2,4 @@
 
 APP_NAME = "绝区零电玩店"
 BACKEND_EXE = "zzz-arcade-backend.exe"
-__version__ = "0.5.0"
+__version__ = "0.6.0"

@@ -40,14 +40,18 @@ def _under_triangle(hsv: np.ndarray, body: float) -> Point | None:
     left, top, width, height = cv2.boundingRect(mask)
     if not width:
         return None
-    count, _, stats, centers = cv2.connectedComponentsWithStats(mask[top : top + height, left : left + width])
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(mask[top : top + height, left : left + width])
+    value = hsv[top : top + height, left : left + width, 2]
     best = None
     for i in range(1, count):
         x, y, w, h, area = stats[i]
         # 法杖上的青色圆球填得比三角满
         shaped = 0.45 * w * h < area < 0.74 * w * h
         if shaped and 18 <= w / body <= 34 and 12 <= h / body <= 28 and (best is None or area > stats[best][4]):
-            best = i
+            # 三角的亮度都在 250 以上。清泉水瓶里的液体、胶囊这些形状碰巧也像，但亮度只有两百出头
+            spot = np.s_[y : y + h, x : x + w]
+            if np.median(value[spot][labels[spot] == i]) > 240:
+                best = i
     if best is None:
         return None
     # 身体一直在一压一弹，三角跟着变扁变高，离脚底也变近变远。平常体型只差十来像素，三角被飘字挡掉一截时
@@ -262,16 +266,15 @@ def scan(field: np.ndarray, body: float, *, black: bool = False, feet: np.ndarra
         and cv2.countNonZero(cv2.inRange(hsv[y : y + h, x : x + w], (85, 130, 95), (99, 255, 185))) >= 0.18 * w * h
         and not _in_hud(cx, cy)
     ]
-    # 木箱有一半是银边，木头色的像素没有整个箱子那么多
+    # 木箱被一条横贯的银带分成上下两截，隔一会儿还会弹高一下，那时银带有 14 像素高，得跨过去才能合成一整个
     wood = _seek(hsv, half, (10, 150, 130), (17, 225, 215), 350)
-    closed = cv2.morphologyEx(wood, cv2.MORPH_CLOSE, np.ones((15, 5), np.uint8)) if wood.any() else wood
+    closed = cv2.morphologyEx(wood, cv2.MORPH_CLOSE, np.ones((19, 5), np.uint8)) if wood.any() else wood
     chests = []
     for x, y, w, h, area, cx, cy in _blobs(closed, 700, 5000):
-        if 45 <= w <= 110 and 25 <= h <= 90 and not _in_hud(cx, cy):
-            # 木箱上包着银色的边
-            box = slice(y, y + h), slice(x, x + w)
-            silver = (closed[box] > 0) & (wood[box] == 0) & (hsv[box][:, :, 1] < 45) & (hsv[box][:, :, 2] > 140)
-            if np.count_nonzero(silver) >= 50:
+        if 40 <= w <= 110 and 22 <= h <= 90 and not _in_hud(cx, cy):
+            # 海盗、机器人的脸上也有木头色和银色，但没有哪条银色从左贯到右
+            silver = cv2.inRange(hsv[y : y + h, x : x + w], (0, 0, 140), (180, 45, 255))
+            if np.count_nonzero(np.count_nonzero(silver, axis=1) >= 0.85 * w) >= 5:
                 chests.append((cx, cy))
     return Scene(
         me, threats, lump[ys, xs], _points(bullets), _points(coins), _points(hearts), _points(eggs), _points(chests),

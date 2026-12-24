@@ -162,20 +162,21 @@ def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] |
             while then == "战斗":
                 fight(
                     g, r, speed=stats["速度"], haste=purse.haste, body=purse.body, reach=purse.reach,
-                    stance=stance_for(plan.hero), rest=purse.rest,
+                    stance=stance_for(plan.hero), rest=purse.rest, paying=purse.paying, collector=plan.hero == "老顽童",
                 )
                 # 有无限路牌时，最后一波打完还会再开一次店，之后就不再有了
                 then = after_wave(g, r, endless=purse.wave >= WAVES[plan.difficulty])
-                purse.wave += 1
+                purse.fought(purse.wave + 1)
             if then == "结算":
                 expect(g, r, "结算", timeout=10)
                 return result(g.frame(), r)
-        purse.wave = wave_number(g, r)
+        purse.fought(wave_number(g, r))
         shop = Shop(g, r, purse.body)
         shop.arrive()
-        # 打完一波会自动成长。从商店接着打时，开头已经读过这次进店的面板。
+        # 打完一波会自动成长。从商店接着打时，开头已经读过这次进店的面板，按它盖掉上面补记的那几波。
         if fought:
-            purse.read(read_stats(g, r))
+            stats = read_stats(g, r)
+        purse.read(stats)
         while True:
             shop_around(shop, purse, log=log)
             if shop.kind == "商店":

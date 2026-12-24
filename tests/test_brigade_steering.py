@@ -12,14 +12,14 @@ from zzz_arcade.games.brigade.stances import Stance, stance_for
 from zzz_arcade.games.brigade.steering import BASE_SPEED, BODY, CENTER, KEYS, LAG, MAGNET, SCROLL, TOUCH, UNIT, Compass, choose
 
 
-NOTHING = np.zeros((0, 3), np.float32)
+NOTHING = np.zeros((0, 4), np.float32)
 
 
-def scene_of(threats=(), heavy=(), bullets=(), coins=(), magnets=(), candies=(), swift=False) -> Scene:
+def scene_of(threats=(), heavy=(), bullets=(), coins=(), hearts=(), chests=(), magnets=(), candies=(), swift=False) -> Scene:
     empty = np.zeros((0, 2), np.float32)
     points = lambda items: np.array(items, np.float32).reshape(-1, 2)
     return Scene(
-        None, points(threats), np.array(heavy, bool), points(bullets), points(coins), empty, empty, empty, points(magnets), points(candies),
+        None, points(threats), np.array(heavy, bool), points(bullets), points(coins), points(hearts), empty, points(chests), points(magnets), points(candies),
         np.full(len(threats), swift),
     )
 
@@ -70,7 +70,7 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
         shots = np.array(bullets, np.float32).reshape(-1, 4)
         way, _ = choose(
             scene or scene_of(), shots, speed, 0, compass.feet(), compass.spot,
-            loot=NOTHING, grab=MAGNET, greed=greed, stance=stance, charges=charges, drift=np.zeros(2, np.float32), storm=storm, boss=False, haste=1.0,
+            loot=NOTHING, greed=greed, stance=stance, charges=charges, drift=np.zeros(2, np.float32), storm=storm, boss=False, haste=1.0,
         )
         return KEYS[way]
 
@@ -81,9 +81,9 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
         mob = scene_of([(x + 300, y - 12), (x + 300, y + 12)], [False] * 2)
 
         def way(reach, haste):
-            coin = np.array([[*(compass.spot + (reach, -25)), 5.0]], np.float32)
+            coin = np.array([[*(compass.spot + (reach, -25)), 5.0, MAGNET / 2]], np.float32)
             direction, _ = choose(
-                mob, np.zeros((0, 4), np.float32), 305.0, 0, compass.feet(), compass.spot, loot=coin, grab=MAGNET / 2, greed=2.0, stance=Stance.KITE,
+                mob, np.zeros((0, 4), np.float32), 305.0, 0, compass.feet(), compass.spot, loot=coin, greed=2.0, stance=Stance.KITE,
                 charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=haste,
             )
             return KEYS[direction]
@@ -91,6 +91,27 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
         for reach in (330, 360, 390, 420, 450):
             self.assertIn("d", way(reach, 1.0))
             self.assertNotIn("d", way(reach, 2.3))
+
+    def test_keeps_going_the_same_way_unless_it_is_worth_turning(self):
+        """真机上一秒换向五次多，来回扭等于没走，被怪围上。左边只好一点点不掉头，好很多、或者前面有子弹才换。"""
+        compass = Compass()
+        x, y = compass.spot
+
+        def way(left, last, bullets=()):
+            loot = np.array([[x - 420, y - 25, left, MAGNET], [x + 420, y - 25, 40.0, MAGNET]], np.float32)
+            shots = np.array(bullets, np.float32).reshape(-1, 4)
+            direction, _ = choose(
+                scene_of(), shots, 305.0, KEYS.index(last), compass.feet(), compass.spot, loot=loot, greed=2.0, stance=Stance.KITE,
+                charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+            )
+            return KEYS[direction]
+
+        self.assertIn("a", way(50.0, ""))
+        self.assertEqual(way(50.0, "d"), "d")
+        self.assertIn("a", way(400.0, "d"))
+        # 再近就躲不开了
+        ahead = compass.feet() + (140, -BODY)
+        self.assertNotEqual(way(50.0, "d", [(*ahead, -430, 0)]), "d")
 
     def test_ram_approaches_small_monsters(self):
         me = CENTER - np.array([0, BODY], np.float32)
@@ -112,7 +133,7 @@ class BrigadeStanceSteeringTest(unittest.TestCase):
             scene = scene_of([mob - (compass.spot - feet)], [False])
             direction, nearest = choose(
                 scene, np.zeros((0, 4), np.float32), 360.0, direction, feet, compass.spot,
-                loot=NOTHING, grab=MAGNET, greed=2.0, stance=Stance.RAM, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+                loot=NOTHING, greed=2.0, stance=Stance.RAM, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
             )
             best = min(best, nearest)
             compass.advance(UNIT[direction] * 360.0 * dt)
@@ -191,7 +212,7 @@ class DodgeTest(unittest.TestCase):
             tracks = shots.update(scene, compass.feet(), now, compass.spot - last)
             last = compass.spot
             direction, _ = choose(
-                scene, tracks, speed, direction, compass.feet(), compass.spot, loot=NOTHING, grab=MAGNET, greed=2.0,
+                scene, tracks, speed, direction, compass.feet(), compass.spot, loot=NOTHING, greed=2.0,
                 stance=Stance.KITE, charges=None, drift=orders.walked(now, now + LAG) * speed, storm=float(len(tracks)), boss=False, haste=1.0,
             )
             orders.add(direction, now)
@@ -252,7 +273,7 @@ class DodgeTest(unittest.TestCase):
                     points = points[((points > 0) & (points < 1028)).all(axis=1)]
                     direction, nearest = choose(
                         scene_of(points, [True] * len(points)), np.zeros((0, 4), np.float32), pace, direction, compass.feet(),
-                        compass.spot, loot=NOTHING, grab=MAGNET, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=15.0, boss=True, haste=1.0,
+                        compass.spot, loot=NOTHING, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=15.0, boss=True, haste=1.0,
                     )
                     closest = min(closest, nearest)
                     compass.advance(UNIT[direction] * pace * frame)
@@ -276,7 +297,7 @@ class DodgeTest(unittest.TestCase):
                     points = points[((points > 0) & (points < 1028)).all(axis=1)]
                     direction, nearest = choose(
                         scene_of(points, [False] * len(points)), np.zeros((0, 4), np.float32), pace, direction, compass.feet(),
-                        compass.spot, loot=NOTHING, grab=MAGNET, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+                        compass.spot, loot=NOTHING, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
                     )
                     closest = min(closest, nearest)
                     compass.advance(UNIT[direction] * pace * frame)
@@ -292,12 +313,12 @@ class DodgeTest(unittest.TestCase):
         # 首领在右边 450 像素，它和主角之间有四枚金币挤在一起
         boss = boss_blob(me[0] + 450, me[1])
         x, y = CENTER + SCROLL / 2
-        coins = np.array([(x + 325, y - 25, 20.0)], np.float32)
+        coins = np.array([(x + 325, y - 25, 20.0, MAGNET)], np.float32)
         keys = {}
         for storm in (0.0, 15.0):
             way, _ = choose(
                 scene_of(boss, [True] * len(boss)), np.zeros((0, 4), np.float32), BASE_SPEED, 0, CENTER, CENTER + SCROLL / 2,
-                loot=coins, grab=MAGNET, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=storm, boss=True, haste=1.0,
+                loot=coins, greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=storm, boss=True, haste=1.0,
             )
             keys[storm] = KEYS[way]
         self.assertIn("d", keys[0.0])
@@ -312,7 +333,7 @@ class DodgeTest(unittest.TestCase):
         for grab in (MAGNET, MAGNET / 2):
             way, _ = choose(
                 scene_of(mobs, [False] * len(mobs)), np.zeros((0, 4), np.float32), BASE_SPEED, 0, CENTER, CENTER + SCROLL / 2,
-                loot=np.array([(x + 200, y - 25, 40.0)], np.float32), grab=grab, greed=2.0, stance=Stance.KITE, charges=None,
+                loot=np.array([(x + 200, y - 25, 40.0, grab)], np.float32), greed=2.0, stance=Stance.KITE, charges=None,
                 drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
             )
             ways[grab] = KEYS[way]
@@ -473,13 +494,13 @@ class LootTest(unittest.TestCase):
     def see(self, loot: Loot, now: float, shift=MIDDLE, feet=CENTER, **items) -> None:
         loot.update(scene_of(**items), np.array(feet), np.array(shift), now)
 
-    def value(self, loot: Loot, spot, *, left: float = 30.0) -> float:
+    def value(self, loot: Loot, spot, *, life: float = 1.0, left: float = 30.0) -> float:
         """地图里这个位置附近的东西一共值多少。"""
-        items = loot.worth(1.0, left, 1.0)
+        items = loot.worth(life, left, 1.0)
         return float(items[np.linalg.norm(items[:, :2] - spot, axis=1) < 60, 2].sum())
 
     def test_remembers_coins_that_scrolled_off_the_screen(self):
-        loot = Loot(MAGNET)
+        loot = Loot(MAGNET, True, False)
         self.see(loot, 0.0, coins=[(60, 800), (70, 810), (900, 800)])
         # 镜头往右移了 200 像素，左边两枚看不见了；右边那枚应该看得见却没了
         for now in (1.0, 2.0):
@@ -491,13 +512,40 @@ class LootTest(unittest.TestCase):
         # 离主角 200 像素的金币刚从画面上消失：平常是吸走了，吸取范围减半的多半只是被挡住
         for grab, left in ((MAGNET, 0), (MAGNET / 2, 1)):
             with self.subTest(grab=grab):
-                loot = Loot(grab)
+                loot = Loot(grab, True, False)
                 self.see(loot, 0.0, coins=[CENTER + (200, -25)])
                 self.see(loot, 0.1)
                 self.assertEqual(len(loot.worth(1.0, 30.0, 1.0)), left)
 
+    def test_hearts_are_keepsakes_for_the_old_boy(self):
+        """老顽童每捡一颗心心永久多 2 点幸运，满血也要去捡。真机一局少女生成的大半都扔在地上。"""
+        heart = self.MIDDLE + (300, 800)
+        for collector in (False, True):
+            with self.subTest(collector=collector):
+                loot = Loot(MAGNET, True, collector)
+                self.see(loot, 0.0, hearts=[(300, 800)])
+                self.assertEqual(self.value(loot, heart, life=1.0) > 2 * Loot.UNIT, collector)
+                self.assertGreater(self.value(loot, heart, life=0.3), 0)
+
+    def test_a_chest_has_to_be_walked_up_to(self):
+        """宝箱不会吸过来。真机录像里走到 200 像素左右就当已经到手，转身走了，8 局多才打开二十来个。"""
+        loot, chest = Loot(MAGNET, True, False), CENTER + (200, -25)
+        self.see(loot, 0.0, chests=[chest])
+        self.see(loot, 0.1)
+        items = loot.worth(1.0, 30.0, 1.0)
+        self.assertEqual(len(items), 1)
+        self.assertGreater(items[0, 2], 10 * Loot.UNIT)
+        way, _ = choose(
+            scene_of(), np.zeros((0, 4), np.float32), BASE_SPEED, 0, CENTER, self.MIDDLE + CENTER, loot=items, greed=1.0, stance=Stance.KITE,
+            charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
+        )
+        self.assertIn("d", KEYS[way])
+        # 走到跟前打开了，画面上就没有了
+        self.see(loot, 0.6, shift=self.MIDDLE + (120, 0), feet=CENTER)
+        self.assertEqual(len(loot.worth(1.0, 30.0, 1.0)), 0)
+
     def test_saves_the_magnet_for_the_end_of_the_wave(self):
-        loot = Loot(MAGNET)
+        loot = Loot(MAGNET, True, False)
         self.see(loot, 0.0, coins=[(100 + 60 * i, 800) for i in range(12)], magnets=[(800, 300)])
         spot = self.MIDDLE + (800, 300)
         self.assertEqual(self.value(loot, spot, left=30.0), 0)
@@ -508,8 +556,21 @@ class LootTest(unittest.TestCase):
         self.see(loot, 1.0, feet=(800, 325))
         self.assertEqual(len(loot.worth(1.0, 5.0, 1.0)), 0)
 
+    def test_only_hearts_count_when_money_is_useless(self):
+        """真机卡牌皇后第 10 波首领早倒了，只剩 1 点生命还钻进成片的金币里，离打完只差 13 秒。"""
+        loot = Loot(MAGNET, False, False)
+        heart = self.MIDDLE + (300, 800)
+        self.see(loot, 0.0, coins=[(100 + 60 * i, 300) for i in range(12)], hearts=[(300, 800)], chests=[(700, 500)], magnets=[(800, 700)])
+        self.assertEqual(len(loot.worth(1.0, 30.0, 1.0)), 0)
+        self.assertGreater(self.value(loot, heart, life=0.3), 0)
+        with patch.object(pilot, "boss_life", side_effect=[0.1, None, None]), \
+                patch.object(pilot, "boss_spot", return_value=np.array([790.0, 310.0])):
+            for now in (0.0, 0.3, 0.6):
+                loot.watch_boss(None, self.MIDDLE, now)
+                self.assertFalse((loot.worth(1.0, 30.0, 1.0)[:, 2] > 0).any())
+
     def test_the_candy_left_by_a_fallen_boss_is_worth_a_lot(self):
-        loot = Loot(MAGNET)
+        loot = Loot(MAGNET, True, False)
         spot = self.MIDDLE + (800, 300)
         with patch.object(pilot, "boss_life", side_effect=[0.5, None, None]), \
                 patch.object(pilot, "boss_spot", return_value=np.array([790.0, 310.0])):
@@ -522,7 +583,7 @@ class LootTest(unittest.TestCase):
         # 还没看见糖果，先认定在首领倒下的地方
         self.assertGreater(self.value(loot, spot), 100)
         self.see(loot, 2.0, candies=[(800, 300)])
-        plain = Loot(MAGNET)
+        plain = Loot(MAGNET, True, False)
         self.see(plain, 2.0, candies=[(800, 300)])
         self.assertGreater(self.value(loot, spot), 20 * self.value(plain, spot))
         # 小怪掉在别处的还是平常的价
@@ -533,7 +594,7 @@ class LootTest(unittest.TestCase):
         self.assertEqual(self.value(loot, far), self.value(plain, far))
 
     def test_forgets_the_fall_when_the_life_bar_comes_back(self):
-        loot = Loot(MAGNET)
+        loot = Loot(MAGNET, True, False)
         with patch.object(pilot, "boss_life", side_effect=[0.5, None, 0.5]), \
                 patch.object(pilot, "boss_spot", return_value=np.array([790.0, 310.0])):
             for now in (0.0, 1.0, 1.1):
@@ -544,7 +605,7 @@ class LootTest(unittest.TestCase):
     def test_does_not_guess_where_an_unseen_boss_is(self):
         # 只看到血条，没看清过身体
         with patch.object(pilot, "boss_life", side_effect=[0.05, None]), patch.object(pilot, "boss_spot", return_value=None):
-            loot = Loot(MAGNET)
+            loot = Loot(MAGNET, True, False)
             for now, alive in ((0.0, True), (1.0, False)):
                 loot.watch_boss(None, self.MIDDLE, now)
                 self.assertEqual(loot.boss_alive, alive)
@@ -556,7 +617,7 @@ class LootTest(unittest.TestCase):
         for left, wanted in ((0.6, False), (0.05, True)):
             with self.subTest(left), patch.object(pilot, "boss_life", return_value=left), \
                     patch.object(pilot, "boss_spot", return_value=np.array([790.0, 310.0])):
-                loot = Loot(MAGNET)
+                loot = Loot(MAGNET, True, False)
                 loot.watch_boss(None, self.MIDDLE, 0.0)
                 self.assertEqual(self.value(loot, spot) > 100, wanted)
 
@@ -581,7 +642,7 @@ class FightTest(unittest.TestCase):
             patch.object(pilot, "scan", return_value=scene_of([(600, 400)], [False])), patch.object(pilot, "boss_life", return_value=None),
             patch.object(pilot, "choose", return_value=(1, 60.0)) as plan,
         ):
-            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=speed, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None)
+            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=speed, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False)
         return keys, plan
 
     def test_lets_go_of_the_kick_as_soon_as_the_wave_ends(self):

@@ -55,6 +55,8 @@ STORM = 15.0
 ENGAGE, ENGAGE_COST = 230.0, 3.0
 # 怪和金币挤在一起时，这么大一格只算一个点
 SPARSE = 48
+# 走起来以后不轻易换方向，别的方向坏处要小这么多才换。来回扭等于没走，会被怪围上；太大又会顶着子弹硬走
+KEEP = 50.0
 # 离地图边缘多近算贴边
 EDGE = 400.0
 # 没捡到时按离吸取范围还有多远给多少引力
@@ -64,6 +66,8 @@ DELAY = 60.0
 # 走到这么近，金币、红心和糖果就会被吸过来。真机截图里分界在 275 像素上下，买了冰箱贴纸和邦堡堡的分界也按各自的倍数变；
 # 位置会推算偏一点，按近一些的算
 MAGNET = 240.0
+# 宝箱不会吸过来，要走到跟前才打开。录像里离 120 像素还没开
+OPEN = 100.0
 
 # 镜头中心（主角脚底）在画面里的位置，以及镜头在地图里能移动的距离
 CENTER = np.array([515.0, 447.0 + FEET], np.float32)
@@ -259,13 +263,13 @@ def _hold(
 
 def choose(
     scene: Scene, bullets: np.ndarray, speed: float, last: int, feet: np.ndarray, spot: np.ndarray, *, loot: np.ndarray,
-    grab: float, greed: float, stance: Stance, charges: np.ndarray | None, drift: np.ndarray, storm: float, boss: bool,
+    greed: float, stance: Stance, charges: np.ndarray | None, drift: np.ndarray, storm: float, boss: bool,
     haste: float,
 ) -> tuple[int, float]:
     """返回 (方向序号, 最近怪物的距离)。
 
     bullets 是 N×4 的位置和速度（像素/秒），feet 和 spot 是主角脚底在画面和地图里的位置，
-    loot 每行是一处掉落物在地图里的位置和捡到的好处，grab 是多近就能吸过来，greed 是愿意为打怪冒多大险，stance 是按血量调整后的打法，charges 是直冲的大块头，
+    loot 每行是一处掉落物在地图里的位置、捡到的好处和走到多近算到手，greed 是愿意为打怪冒多大险，stance 是按血量调整后的打法，charges 是直冲的大块头，
     drift 是新按键生效之前主角还会走的位移，storm 是最近几秒画面里最多有几颗子弹，boss 是首领是不是还活着，
     haste 是怪比平常快几倍，只用来推演眼前两秒。
     """
@@ -347,8 +351,7 @@ def choose(
     if len(loot):
         d = _gaps(path + shift - np.array([0, 25], np.float32), loot[:, :2])
         late = DELAY * TIMES[:, None]
-        cost -= ((d.min(axis=1) < grab) + PULL / (((d - grab).clip(0) + late).min(axis=1) + 120)) @ loot[:, 2]
-    # 走起来以后不轻易换方向
+        cost -= ((d.min(axis=1) < loot[:, 3]) + PULL / (((d - loot[:, 3]).clip(0) + late).min(axis=1) + 120)) @ loot[:, 2]
     if last:
-        cost -= 0.25 * (_FIRST == last)
+        cost -= KEEP * (_FIRST == last)
     return int(_FIRST[cost.argmin()]), nearest

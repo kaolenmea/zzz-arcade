@@ -9,7 +9,7 @@ import numpy as np
 
 from zzz_arcade.core.runtime import Stop
 from zzz_arcade.games.brigade import runner, strategy
-from zzz_arcade.games.brigade.builds import ALTAR_MATES, BUILDS, ITEMS, MATES, UPGRADED
+from zzz_arcade.games.brigade.builds import ALTAR_MATES, BONDS, BUILDS, ITEMS, MATES, UPGRADED
 from zzz_arcade.games.brigade.card import Card
 from zzz_arcade.games.brigade.goals import GIANT, HEROES, ONE_LIFE, PARTY, SCORE, WAVE_12, Plan
 from zzz_arcade.games.brigade.shop import PANEL_FIRST, PANEL_LAST, Price
@@ -513,6 +513,8 @@ class PurseTest(unittest.TestCase):
     def test_a_merged_companion_adds_its_own_gift_to_those_already_given(self):
         """真机赤鳞第三名绒绒合成二级：前两名给的生命、护甲都还在，第三名按二级的说明给 12 点生命、3 点护甲。"""
         purse = Purse(Plan("赤鳞", 5), wave=5, life=85)
+        # 第一名是第 3 波后买的，给的已经在面板上
+        purse.team["绒绒"] = 1
         for life, armor in ((90, 1), (102, 4)):
             purse.take(mate("绒绒"), coins(34))
             self.assertEqual((purse.life, purse.current("护甲")), (life, armor))
@@ -530,7 +532,8 @@ class PurseTest(unittest.TestCase):
         walter = ALTAR_MATES["万事通沃尔特"]
         purse.take(Card("万事通沃尔特", True, walter.attack, (walter.effect,)), Price("生命", 12, True))
         self.assertEqual(purse.team["运动员"], 0)
-        np.testing.assert_allclose(athletic(purse), start, atol=1e-9)
+        # 三名凑齐过炽红拳套，那 10 点攻速全队都有，合成以后也留着；多出来的只能是这一份
+        np.testing.assert_allclose(athletic(purse), start + np.array([0, BONDS["炽红拳套"][1]["攻击速度"]]), atol=1e-9)
         merged, bought = Purse(Plan("阿工", 5), life=40), Purse(Plan("阿工", 5), life=40)
         for _ in range(3):
             merged.take(mate("运动员"), coins(30))
@@ -560,7 +563,8 @@ class PurseTest(unittest.TestCase):
         """「骑兵眯眼狐」用掉的是二级眯眼狐，不是队里的刺球。"""
         for base, left in (("眯眼狐", {"刺球": 1}), ("刺球", {"眯眼狐": 1})):
             purse = Purse(Plan("紫紫", 5), wave=4, life=30)
-            purse.team["小马"] = purse.senior["眯眼狐"] = 1
+            purse.team.clear()
+            purse.team["刺球"] = purse.team["小马"] = purse.senior["眯眼狐"] = 1
             purse.take(Card(f"骑兵{base}", True, 30, ("",)), Price("生命", 0, True))
             self.assertEqual(+purse.team + +purse.senior, {"骑兵○○": 1} | left)
 
@@ -646,14 +650,14 @@ class PurseTest(unittest.TestCase):
         self.assertEqual((purse.current("攻击速度"), purse.current("暴击率")), (10, 25))
 
     def test_a_starting_companion_counts_until_it_is_used_up(self):
-        """邦堡堡开局带着运动员，TA 的攻速要打起来才有，面板上看不到。祭坛合掉以后只能归零，不能倒欠。"""
-        fresh, bare = (Purse(Plan(hero, 5), life=40) for hero in ("邦堡堡", "妮可"))
+        """橙橙开局带着运动员，TA 的攻速要打起来才有，面板上看不到。祭坛合掉以后只能归零，不能倒欠。"""
+        fresh, bare = (Purse(Plan(hero, 5), life=40) for hero in ("橙橙", "妮可"))
         athlete = Purse(Plan("妮可", 5), life=40)
         athlete.take(mate("运动员"), coins(20))
         self.assertGreater(fresh.combat["攻击速度"], 0)
         self.assertEqual(fresh.combat["攻击速度"], athlete.combat["攻击速度"] - bare.combat["攻击速度"])
         fresh._retire(fresh.team, "运动员", 1)
-        self.assertEqual((fresh.combat["攻击速度"], fresh.shared["攻击速度"]), (0, bare.shared["攻击速度"]))
+        self.assertEqual((fresh.combat["攻击速度"], fresh.shared["攻击速度"]), (0, fresh.build.team["攻击速度"]))
 
     def test_nothing_slows_to_a_standstill(self):
         """减速和减吸取范围的货叠得过 -100，怪不会真的停下，吸取范围也不会变成负数。"""
@@ -970,6 +974,17 @@ class TraitTest(unittest.TestCase):
         shell.team.clear()
         self.assertLess(strength(shell, 10).damage, 0.6 * strength(shell, 9).damage)
 
+    def test_money_is_useless_in_the_last_wave(self):
+        paying = lambda hero, wave, focus=(), **owned: strategy.Purse(Plan(hero, 5, focus), wave=wave, stats=PANEL, owned=Counter(owned)).paying
+        self.assertTrue(paying("卡牌皇后", 8))
+        self.assertFalse(paying("卡牌皇后", 9))
+        # 买了无限路牌要打到第 12 波，第 10 波后还有店
+        self.assertTrue(paying("卡牌皇后", 9, 无限路牌=1))
+        self.assertTrue(paying("猫又", 9, ("富可敌国",)))
+        # 铠壳全靠捡金币打怪；别人就算有捡金币能打怪的货，也不值得为它挨打，真机皇后带着恐惧、剩 4 点生命倒在第 10 波
+        self.assertTrue(paying("铠壳", 9))
+        self.assertFalse(paying("卡牌皇后", 9, 恐惧=1))
+
     def test_queen_has_one_life_for_the_whole_game(self):
         """挨一下少一点生命，再也不回来；面板上写成「8|8」，会认成 818。"""
         queen = Purse(Plan("卡牌皇后", 5), wave=3, life=8)
@@ -1018,8 +1033,45 @@ class TraitTest(unittest.TestCase):
 
     def test_chests_feed_the_glutton(self):
         """阿吞每开一个宝箱涨 1 点生命，寻宝越高开得越多。"""
-        poor, rich = (strategy._forecast(Purse(Plan("阿吞", 5), wave=2, life=30, stats={"寻宝": treasure}), 6).lives for treasure in (0, 100))
-        self.assertGreater(rich, 1.3 * poor)
+        poor, rich = (Purse(Plan("阿吞", 5), wave=2, life=30, stats={"寻宝": treasure}) for treasure in (0, 100))
+        self.assertAlmostEqual(rich.boxes(4), 2 * poor.boxes(4))
+        self.assertGreater(strategy._forecast(rich, 6).lives, strategy._forecast(poor, 6).lives + 1)
+
+    def test_battle_start_gifts_pile_up_wave_after_wave(self):
+        """真机卡牌皇后买贪婪以后，面板的额外伤害逐波 0、5、10、15、20 地涨，不是只多一次 5。"""
+        queen = Purse(Plan("卡牌皇后", 5), wave=3, life=12, stats={"额外伤害": 0, "寻宝": 0})
+        queen.take(item("贪婪"), Price("蛋", 0, True))
+        seen = [queen.current("额外伤害")]
+        for wave in (4, 5, 6, 7):
+            queen.fought(wave)
+            seen.append(queen.current("额外伤害"))
+        self.assertEqual(seen, [0, 5, 10, 15, 20])
+        self.assertEqual(queen.wave, 7)
+
+    def test_companions_that_count_heads_get_stronger_together(self):
+        """公主卡片：「战斗中，每有1名王子，此旅伴……」，王子越多公主越强。"""
+        def damage(**team: int) -> float:
+            purse = Purse(Plan("阿工", 5), wave=5, life=40, stats={"暴击率": 5, "寻宝": 0})
+            purse.team.clear()
+            purse.team.update(team)
+            return strength(purse, 6).damage
+
+        self.assertGreater(damage(公主=1, 王子=2) - damage(王子=2), damage(公主=1) - damage())
+
+    def test_the_fox_grows_with_every_restock(self):
+        """眯眼狐卡片：「商店刷新时，此旅伴+5%伤害」。先来的练得多，后来的平均着算。"""
+        purse = Purse(Plan("阿工", 5), wave=3, life=30, stats={"暴击率": 5, "寻宝": 0})
+        purse.team["眯眼狐"] = 1
+        before = strength(purse, 4).damage
+        for _ in range(4):
+            purse.roll(3, "商店")
+        self.assertEqual(purse.drilling("眯眼狐", False, 0), 20)
+        self.assertGreater(strength(purse, 4).damage, before)
+
+    def test_the_wanderer_has_his_own_companion_prices(self):
+        """真机斗笠客 25 家店的价牌：旅伴另有一套基价，迷桃 35、鼓舞兔 14。"""
+        stock = {card.name: base for card, _, base, _ in strategy._stock("斗笠客", 10, False) if card.companion}
+        self.assertEqual((stock["迷桃"], stock["鼓舞兔"]), (35, 14))
 
     def test_faster_monsters_catch_the_glutton(self):
         """阿吞的怪快三成。真机难度 5 两局都在前三波被围死。"""
@@ -1040,7 +1092,8 @@ class TraitTest(unittest.TestCase):
         def squad(count: int) -> float:
             purse = Purse(Plan("阿工", 5), wave=5, life=40, stats={"暴击率": 5})
             purse.team.clear()
-            purse.team["丛林人"] = count
+            # 不能拿丛林人、公主这些量，TA 们自己就越多越强
+            purse.team["牛角族"] = count
             # 主角自己的那份，和一个人顾不过来的折扣都除掉
             lonely = purse.copy()
             lonely.team.clear()
@@ -1260,8 +1313,8 @@ class ShoppingTest(unittest.TestCase):
             shop = Stall(purse, shelves, fee=1)
             shop_around(shop, purse, log=Mock())
             self.assertIn("果恋", shop.bought, hero)
-            # 猫骑士自带的火力够头几波用，旅伴可买可不买
-            if hero != "猫骑士":
+            # 猫骑士自带的火力够头几波用；比利自带公主，再来的旅伴只在 TA 暴击时才有一半机会开火。两名的旅伴可买可不买
+            if hero not in ("猫骑士", "比利"):
                 self.assertTrue({"运动员", "鼓舞兔"} & {*shop.bought}, hero)
 
     def test_empty_stands_are_refreshed_for_free(self):

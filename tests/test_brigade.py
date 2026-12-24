@@ -371,9 +371,18 @@ class BrigadeRecognitionTest(unittest.TestCase):
         self.assertAlmostEqual(me.x, 1075, delta=8)
         self.assertAlmostEqual(me.y, 547, delta=8)
 
+    def test_bottled_water_is_not_the_player_marker(self):
+        """瓶里的液体也是青色的，形状碰巧像三角。真机上认错过一次，没走到摊位就把别的货买了。"""
+        me = player(load_shot("饮料像三角"), 1)
+        self.assertAlmostEqual(me.x, 844, delta=8)
+        self.assertAlmostEqual(me.y, 529, delta=8)
+
     def test_distinguishes_real_chests_and_eggs_from_weapons_and_sparkles(self):
         self.assertEqual(len(scan(load_shot("战斗假宝箱"), 1).chests), 0)
         self.assertEqual(len(scan(load_shot("战斗真宝箱"), 1).chests), 1)
+        # 宝箱隔一会儿弹高一下，银带变宽；机器人头上飘着伤害数字时也有木头色和银色
+        self.assertEqual(len(scan(load_shot("宝箱弹起"), 1).chests), 1)
+        self.assertEqual(len(scan(load_shot("机器人像宝箱"), 1).chests), 0)
         self.assertEqual(len(scan(load_shot("战斗假蛋"), 1).eggs), 0)
         self.assertEqual(len(scan(load_shot("战斗真蛋"), 1).eggs), 1)
 
@@ -451,7 +460,7 @@ class BrigadeSteeringTest(unittest.TestCase):
         compass.spot = np.array(spot, np.float32)
         shots = np.array(bullets, np.float32).reshape(-1, 4)
         way, _ = choose(
-            scene or scene_of(), shots, 320.0, 0, compass.feet(), compass.spot, loot=np.array(loot, np.float32).reshape(-1, 3), grab=MAGNET,
+            scene or scene_of(), shots, 320.0, 0, compass.feet(), compass.spot, loot=np.array(loot, np.float32).reshape(-1, 4),
             greed=2.0, stance=Stance.KITE, charges=None, drift=np.zeros(2, np.float32), storm=0.0, boss=False, haste=1.0,
         )
         return KEYS[way]
@@ -473,7 +482,7 @@ class BrigadeSteeringTest(unittest.TestCase):
 
     def test_collects_coins_when_safe(self):
         x, y = CENTER + SCROLL / 2
-        self.assertIn("a", self.go(loot=[(x - 250, y - 25, 5.0)]))
+        self.assertIn("a", self.go(loot=[(x - 250, y - 25, 5.0, MAGNET)]))
 
     def test_compass_corrects_itself_at_the_edges(self):
         compass = Compass()
@@ -572,7 +581,7 @@ class BrigadeRunnerTest(unittest.TestCase):
         """TA 的命要用到底，后面还要打多久从第 1 波就要算对；无尽波次之间不回店，也要接着往下数。"""
         for wave, after, left in ((None, ["结算"], [340]), (10, ["商店", "战斗", "结算"], [340, 15, 0])):
             with (
-                self.subTest(wave), patch.object(runner, "read_stats", return_value=dict.fromkeys(STAT, 5)), patch.object(runner, "fighting", return_value=True),
+                self.subTest(wave), patch.object(runner, "read_stats", return_value=dict.fromkeys(STAT, 5) | {"寻宝": 0}), patch.object(runner, "fighting", return_value=True),
                 patch.object(runner, "fight") as fight, patch.object(runner, "after_wave", side_effect=after), patch.object(runner, "expect"),
                 patch.object(runner, "result", return_value=(True, 1)), patch.object(runner, "wave_number", return_value=wave), patch.object(runner, "Shop") as shop,
                 patch.object(runner, "shop_around", side_effect=lambda shop, purse, log: purse.owned.update([strategy.ENDLESS])),

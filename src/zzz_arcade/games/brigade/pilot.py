@@ -12,7 +12,7 @@ import numpy as np
 from .field import CELL, FIELD, HUD, Scene, boss_life, boss_spot, fighting, health, scan
 from .moves import Keys
 from .stances import Stance
-from .steering import BASE_SPEED, BODY, KEYS, LAG, MAGNET, SLOWEST, UNIT, Compass, choose
+from .steering import BASE_SPEED, BODY, KEYS, LAG, MAGNET, OPEN, SLOWEST, UNIT, Compass, choose
 
 
 # 倒计时、生命上限（斜杠右边的数字）在活动区域里的位置
@@ -184,6 +184,9 @@ class Nerve:
     # 血再少也要打怪捡东西。血再多，普通波胆量也只到 3：离线模拟里快打完时再放大，金币只多捡 6%，挨打却多 17%；
     # 首领波的金币大半落在首领和弹幕边上，要更大胆才捡得到
     LEAST, MOST, BOSS_MOST = 0.15, 3.0, 8.0
+    # 卡牌皇后的生命不回来，钱换不回命。真机 TA 的胆量在 0.4 上下，生命从 17 一路磨到 0；
+    # 离线模拟里 0.4 降到 0.2，挨打少两到四成，金币只少一成，所以照平常算出来的再打这个折
+    FRAIL = 0.5
 
     def __init__(self, rest: float | None = None) -> None:
         """rest 是后面几波还有多少秒，只有卡牌皇后要给：TA 每挨一下生命上限少 1，打完一波也不回来。"""
@@ -253,6 +256,8 @@ class Nerve:
                 low = self.chosen
             else:
                 high = self.chosen
+        if self.rest is not None:
+            self.chosen *= self.FRAIL
         return self.chosen
 
 
@@ -260,9 +265,9 @@ class Loot:
     """记住地上有什么。看不见的地方按上次看到的算；看得见却没了的，多半被怪或飘字挡住，先留一小会儿。"""
 
     KINDS = ("coins", "hearts", "eggs", "chests", "magnets", "candies")
-    HEART, MAGNET, CANDY = map(KINDS.index, ("hearts", "magnets", "candies"))
-    # 每一样的好处，单位是一枚金币的多少倍；首领倒下时留的糖果里那枚金币值一百多
-    WORTH, BOUNTY = np.array([1.0, 2.4, 2.0, 2.0, 0.0, 2.0]), 100.0
+    HEART, CHEST, MAGNET, CANDY = map(KINDS.index, ("hearts", "chests", "magnets", "candies"))
+    # 每一样的好处，单位是一枚金币的多少倍；开一个宝箱当场多 11 到 13 枚；首领倒下时留的糖果里那枚金币值一百多
+    WORTH, BOUNTY = np.array([1.0, 2.4, 2.0, 11.0, 0.0, 2.0]), 100.0
     # 离首领最后露面的地方这么多像素以内的才是它留下的，别处的糖果是小怪掉的。真机看得清的 4 次都在 65 像素以内；
     # 首领倒下前要是正被怪挡着，还会再走出去百来像素
     SPILL = 200.0
@@ -276,9 +281,15 @@ class Loot:
     SIZE, SIDE = 48, 38
     LINGER = 0.5
 
-    def __init__(self, grab: float) -> None:
-        """grab 是主角多近就能把东西吸过来。"""
-        self.grab = grab
+    def __init__(self, grab: float, paying: bool, collector: bool) -> None:
+        """grab 是主角多近就能把东西吸过来，paying 是捡来的钱还有没有用，没用了就只捡心心；
+        collector 是满血也要捡心心，老顽童每捡一颗永久多 2 点幸运。"""
+        # 每一样走到多近算到手
+        self.grab = np.where(np.arange(len(self.KINDS)) == self.CHEST, OPEN, grab)
+        self.price = self.WORTH if paying else np.where(np.arange(len(self.KINDS)) == self.HEART, self.WORTH, 0)
+        self.bounty = self.BOUNTY if paying else 0.0
+        # 2 点幸运按店里的价要两三枚金币
+        self.keepsake = 2.5 if collector and paying else 0.0
         self.count = np.zeros((len(self.KINDS), self.SIDE, self.SIDE), np.float32)
         self.spots = np.zeros((*self.count.shape, 2), np.float32)
         self.seen = np.full(self.count.shape, -np.inf)
@@ -321,42 +332,43 @@ class Loot:
         inside = (x > 0) & (x < FIELD[2] - FIELD[0]) & (y > 0) & (y < FIELD[3] - FIELD[1])
         for left, top, right, bottom in HUD:
             inside &= (x < left) | (x > right) | (y < top) | (y > bottom)
-        near = (x - feet[0]) ** 2 + (y - feet[1] + 25) ** 2 < self.grab**2
-        if (self.count[self.MAGNET][near] > 0).any() and not len(scene.magnets):
+        gap = np.hypot(x - feet[0], y - feet[1] + 25)
+        if (self.count[self.MAGNET][gap < self.grab[self.MAGNET]] > 0).any() and not len(scene.magnets):
             self.count[:] = 0
         for kind, name in enumerate(self.KINDS):
             items = getattr(scene, name) + shift
             column, row = self._cell(items)
-            fresh = np.zeros_like(near, np.float32)
+            fresh = np.zeros_like(gap, np.float32)
             np.add.at(fresh, (row, column), 1)
             self.spots[kind, row, column] = items
             self.seen[kind, row, column] = now
-            gone = near | (inside & (now - self.seen[kind] > self.LINGER))
+            gone = (gap < self.grab[kind]) | (inside & (now - self.seen[kind] > self.LINGER))
             self.count[kind] = np.where(fresh > 0, fresh, np.where(gone, 0, self.count[kind]))
 
     def worth(self, life: float, left: float, greed: float) -> np.ndarray:
-        """每行是地图里的位置和捡到的好处。"""
-        price = self.WORTH * greed
-        price[self.HEART] = self.WORTH[self.HEART] * (1 - life)
+        """每行是地图里的位置、捡到的好处和走到多近算到手。"""
+        price = self.price * greed
+        price[self.HEART] = self.WORTH[self.HEART] * (1 - life) + self.keepsake * greed
         value = self.count * price[:, None, None]
         if self.fallen:
             # 没看清过首领在哪，就说不准是哪一颗，都当成是
             gap = 0 if self.boss_spot is None else np.linalg.norm(self.spots[self.CANDY] - self.boss_spot, axis=2)
-            value[self.CANDY] = np.where(gap < self.SPILL, self.count[self.CANDY] * self.BOUNTY * greed, value[self.CANDY])
+            value[self.CANDY] = np.where(gap < self.SPILL, self.count[self.CANDY] * self.bounty * greed, value[self.CANDY])
         if left < self.LATE:
             value[self.MAGNET] = self.count[self.MAGNET] * value.sum()
         there = value > 0
-        items = np.column_stack([self.spots[there], value[there]])
+        items = np.column_stack([self.spots[there], value[there], self.grab[np.nonzero(there)[0]]])
         if self.boss_alive and self.boss_left < self.ALMOST and self.boss_spot is not None:
-            items = np.vstack([items, [*self.boss_spot, self.BOUNTY * greed]])
-        return (items * (1, 1, self.UNIT)).astype(np.float32)
+            items = np.vstack([items, [*self.boss_spot, self.bounty * greed, self.grab[self.CANDY]]])
+        return (items * (1, 1, self.UNIT, 1)).astype(np.float32)
 
 
-def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: Stance, rest: float | None) -> None:
-    """按主角的打法打完当前这一波。speed 是主角的速度属性，haste 是怪比平常快几倍，body 和 reach 是体型和吸取范围的倍数，rest 见 Nerve。"""
+def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: Stance, rest: float | None, paying: bool, collector: bool) -> None:
+    """按主角的打法打完当前这一波。speed 是主角的速度属性，haste 是怪比平常快几倍，body 和 reach 是体型和吸取范围的倍数，
+    rest 见 Nerve，paying 和 collector 见 Loot。"""
     pace = BASE_SPEED * (1 + max(SLOWEST, speed) / 100)
     keys, shots, compass, charges, orders = Keys(g), Shots(), Compass(), Charges(), Orders()
-    clock, nerve, loot, skin = Clock(), Nerve(rest), Loot(MAGNET * reach), Skin(body)
+    clock, nerve, loot, skin = Clock(), Nerve(rest), Loot(MAGNET * reach, paying, collector), Skin(body)
     mode = stance
     before = perf_counter()
     direction = 0
@@ -408,7 +420,7 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
             loot.update(scene, feet, spot - feet, now)
             mode, greed = stance.at_health(life, mode), nerve.greed(left, loot.boss_at is not None)
             direction, nearest = choose(
-                scene, bullets, pace, direction, feet, spot, loot=loot.worth(life, left, greed), grab=loot.grab,
+                scene, bullets, pace, direction, feet, spot, loot=loot.worth(life, left, greed),
                 greed=greed, stance=mode, charges=rush, drift=orders.walked(now, now + LAG) * pace, storm=storm,
                 boss=loot.boss_alive, haste=haste,
             )

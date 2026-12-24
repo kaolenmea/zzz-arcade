@@ -11,14 +11,14 @@ from copy import copy
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher, get_close_matches
 from functools import lru_cache
-from math import exp, hypot, inf, lgamma, log, prod
+from math import ceil, exp, hypot, inf, lgamma, log, prod
 import re
 from typing import NamedTuple
 from unicodedata import normalize
 
 from zzz_arcade.core.runtime import Stop
 
-from .builds import ALTAR_MATES, BONDS, BUILDS, FUSIONS, ITEMS, MATES, MERGES, SEEN, SPELLINGS, UPGRADED, Build, Mate
+from .builds import ABSORBED, ALTAR_MATES, BONDS, BUILDS, FUSIONS, ITEMS, MATES, MERGES, PROWESS, SEEN, SPELLINGS, UPGRADED, Build, Mate
 from .card import Card
 from .goals import CLEARING, GIANT, GOLD, HEROES, ON_LEAVING, ONE_LIFE, PARTY, SCORE, STAT, WAVE_12, WAVES, Plan
 from .shop import Price, Shop
@@ -35,10 +35,10 @@ NEED = (7, 16, 28, 45, 52, 70, 100, 130, 170, 300, 290, 370)
 # 秒伤刚好够、速度 0 时这一波大约挨几下，不算贴身和站桩另外多挨的。前 10 波取自怪不再认丢以后难 5 会躲的主角 36 波的总掉血；第 10 波只有一局，第 11、12 波是外推的。
 # 第 3、4 波用全部真机日志重估过：有录像的 56 波量总掉血，卡牌皇后的 8 波数掉了几点生命，再拿死活校一遍
 HITS = (0.3, 0.5, 1, 2.4, 3.1, 3.5, 5.3, 6.5, 5.7, 16, 12, 12)
-# 秒伤再高，从第 5 波起每波也还要另外挨这么几下。只按秒伤成反比算时，难 5 第 5 波起预计倒 11.5 局、实际倒 22 局，
-# 猫又秒伤到了 3.8 倍、扛得住 4.7 下，看着有九成六的把握，25 秒就倒了。用 202 波的死活挑的，留一局检验也更准。
+# 秒伤再高也照样会挨打，而且越往后越多：从第 5 波起每波多这么多下。真机 237 波（卡牌皇后除外）按留一批的似然拟合，
+# 比固定多 2 下好得多；固定的那种第 8~10 波预计挨 10 下，实际 15 下
 # 卡牌皇后不算：TA 的命用一点少一点，走位从不拿血换金币，数过的 41 波比不加还少挨
-SCRAPES = 2.0
+SCRAPES = 1.86
 # 挨一下掉多少血，难度 3、护甲 0，同一批遥测按掉血量加权的平均
 BLOW = (2.5, 2.6, 2.7, 3.4, 4.1, 5, 6.8, 7.2, 7.5, 8, 9.5, 10)
 # 各难度怪的生命、攻击相当于难度 3 的几倍。单次掉血是量出来的，生命倍率样本少。
@@ -48,8 +48,9 @@ FIERCENESS = {1: 0.7, 2: 0.9, 3: 1.0, 4: 1.15, 5: 1.4}
 LAST_WAVE, ENDLESS, DONUT = "终结路牌", "无限路牌", "受潮甜甜圈"
 # 一家店最多刷新 20 次、买 20 件，再点就是空点。
 LIMIT = 20
-# 寻宝 0 时一波开几个宝箱。阿吞每开一个涨 1 点生命，真机第 1 波涨了 4 点。
-CHESTS = 4
+# 寻宝 0 时每波开几个宝箱。真机 44 波数出来的：带万能钥匙的每开一个幸运多涨 3 点，阿吞每开一个生命多涨 1 点，
+# 扣掉自动成长和买货，一共 50 个，次次都是整数。第 1 波没有样本，第 10 波起是外推的。那时走位还认不全宝箱，以后只会更多
+CHESTS = (0.1, 0.1, 0.1, 0.7, 0.7, 0.7, 1.4, 1.4, 1.4, 2, 0.5, 0.5)
 ROLL_GAIN = {"商店": 0.45, "祭坛": 0.2}
 # 左右两个摊位总是道具，中间摊位约七成是旅伴。
 MATE_CHANCE = 0.7
@@ -85,6 +86,10 @@ TOOLS = {
 RUINOUS = {"灰燃料", "谣言", "谎言"}
 # 一件受潮甜甜圈的体型，攻略说买下就能拿到「该减肥了」；游戏没写具体门槛
 GIANT_SIZE = 300
+# 逛店时越练越强的旅伴：每刷新一次、或每买一瓶饮料，自己的伤害多百分之几，(一级, 二级)
+DRILLS = {"眯眼狐": ("刷新", 5, 15), "外星客": ("饮料", 5, 25)}
+# 以后每家店大约刷新几次、买几瓶饮料，按真机全部主角的平均往少里取
+HABITS = {"刷新": 4, "饮料": 1.2}
 # 祭坛的“好心”卡片上羁绊是图标，读不出文字，看着像人人有份。按图鉴补出生效对象和给多少，不看卡片说明。
 HEARTS = {
     "勇气": (("四叶草", "头套", "水果"), {"护甲": 1}), "莽撞": (("四叶草", "头套", "水果"), {"护甲": 1, "生命": -2}),
@@ -132,7 +137,7 @@ class Effect(NamedTuple):
     percent: bool
     # 主角、全队、旅伴、此旅伴、怪物
     target: str
-    # 常驻：面板上看得到；战斗：进了战斗才有；站定：站着不动才有；偶发：看运气；下场：只管下一波
+    # 常驻：面板上看得到；战斗：进了战斗才有；每战：每打一场永久多一次；开箱：每开一个宝箱多一次；站定：站着不动才有；偶发：看运气；下场：只管下一波
     when: str
     # 只给带这几种羁绊的旅伴
     tags: tuple[str, ...] = ()
@@ -142,6 +147,9 @@ class Effect(NamedTuple):
 def effects(text: str) -> tuple[Effect, ...]:
     found = []
     for sentence in normalize("NFKC", text).split("。"):
+        if re.search("(商店刷新|购买饮料)时,此旅伴", sentence):
+            # 逛店时才涨的另外记账，见 DRILLS
+            continue
         when, target, tags, counted = "常驻", "主角", (), False
         for clause in re.split("[,、;]", sentence):
             bonus = _BONUS.findall(clause)
@@ -153,6 +161,10 @@ def effects(text: str) -> tuple[Effect, ...]:
                 when = "下场"
             elif re.search("不动|静止", clause):
                 when = "站定"
+            elif "战斗开始" in clause:
+                when = "每战"
+            elif re.search("开.*箱时", clause):
+                when = "开箱"
             elif _CONDITION.search(clause) or counted:
                 when = "偶发"
             elif "战斗" in clause and when == "常驻":
@@ -250,7 +262,7 @@ def _wording(card: Card) -> str:
 def _afield(name: str, senior: bool) -> list[Effect]:
     """这名旅伴要在场上才有的加成。随机来的不知道是谁，当作没有。"""
     mate = (UPGRADED | ALTAR_MATES if senior else MATES).get(name)
-    return [effect for effect in effects(mate.effect) if effect.when in ("战斗", "偶发") or effect.target == "怪物"] if mate else []
+    return [effect for effect in effects(mate.effect) if effect.when in ("战斗", "偶发", "每战", "开箱") or effect.target == "怪物"] if mate else []
 
 
 @dataclass(frozen=True)
@@ -281,6 +293,11 @@ class Purse:
     # 旅伴吃得到的那部分属性，以及只给某几种羁绊的旅伴的，按（羁绊，属性）记
     shared: Counter[str] = field(default_factory=Counter)
     banded: Counter[tuple[tuple[str, ...], str]] = field(default_factory=Counter)
+    # 每打一场就永久再多一次的，按（给谁，属性）记，给谁是「主角」「旅伴」或者一组羁绊；每开一个宝箱多一次的只有给羁绊的
+    swell: Counter[tuple[str | tuple[str, ...], str]] = field(default_factory=Counter)
+    chested: Counter[tuple[tuple[str, ...], str]] = field(default_factory=Counter)
+    # 旅伴逛店时练出来的伤害，同名同级的合在一起，按（名字，是不是二级）记
+    drilled: Counter[tuple[str, bool]] = field(default_factory=Counter)
     # 只管下一波的属性，按（波次，属性）记
     brief: Counter[tuple[int, str]] = field(default_factory=Counter)
     # 已经发过奖励的羁绊
@@ -336,6 +353,13 @@ class Purse:
         """从物价倍数里减多少。袋袋和白菜羁绊按真机价牌，绿色表格、红色图表也按同样方式估算。"""
         return 0.4 * (self.plan.hero == "袋袋") + 0.2 * (self.owned["绿色表格"] + self.owned["红色图表"]) + 0.3 * (self.bonds()["翠玉白菜"] >= 5)
 
+    def asking(self, companion: bool) -> float:
+        """普通商店里旅伴、道具的价是基价的几倍。绽壳的旅伴越往后越便宜、道具越来越贵，按真机 3 局 15 家店的价牌拟合。"""
+        level = max(0, self.inflation - self.markdown)
+        if self.plan.hero == "绽壳":
+            level *= 0.7 / (1 + 0.14 * (self.wave - 1)) if companion else 1.15 + 0.09 * (self.wave - 1)
+        return level
+
     @property
     def waves_left(self) -> int:
         """以后还有几次普通商店能花钱。进无尽波次之前还有一家，无尽波次之间没有。"""
@@ -366,6 +390,11 @@ class Purse:
         """下一波打完以后还要打多少秒。只有卡牌皇后的生命是一条命用到底的，别人每波回满，是 None。"""
         return sum(SECONDS[self.wave + 1 : self.final]) if self.plan.hero == "卡牌皇后" else None
 
+    @property
+    def paying(self) -> bool:
+        """下一波捡的钱还有没有用。最后一波打完就没有店了，除非要凑一波里捡多少钱，或者像铠壳那样全靠捡金币打怪。"""
+        return self.wave + 1 < self.final or self.plan.hero == "铠壳" or any(goal in self.quest for goal in GOLD.values())
+
     def read(self, stats: Mapping[str, float]) -> None:
         """抄下属性面板。卡牌皇后的生命在店里不会变，面板上又写成「8|8」，认不准，以血条上的为准。"""
         self.stats = dict(stats)
@@ -379,9 +408,28 @@ class Purse:
 
     def roll(self, fee: float, kind: str) -> None:
         """妮可每刷新一次，幸运和工资都按刷新价涨，买空后免费的那次也照原价算。涨几成是真机两局量出来的，离店时再以面板为准。"""
+        self.drill("刷新")
         if self.plan.hero == "妮可":
             for stat in ("幸运", "工资"):
                 self.gain(stat, ROLL_GAIN[kind] * fee)
+
+    def drill(self, habit: str) -> None:
+        """刷新了一次或买了一瓶饮料，靠这个变强的旅伴各涨一截。斗笠客吸收了能力，涨在自己身上。"""
+        for name, (when, low, high) in DRILLS.items():
+            if when == habit:
+                if self.plan.hero == "斗笠客":
+                    self.gain("额外伤害", low * self.team[name])
+                else:
+                    self.drilled[name, False] += low * self.team[name]
+                    self.drilled[name, True] += high * self.senior[name]
+
+    def drilling(self, name: str, senior: bool, shops: float) -> float:
+        """再逛几家店，这名旅伴的伤害一共多出百分之几。先来后到练得不一样，按平均算。"""
+        if name not in DRILLS:
+            return 0
+        habit, low, high = DRILLS[name]
+        count = (self.senior if senior else self.team)[name]
+        return self.drilled[name, senior] / count + shops * HABITS[habit] * (high if senior else low)
 
     def current(self, stat: str) -> float:
         """此刻是多少。"""
@@ -393,11 +441,37 @@ class Purse:
 
     def expected(self, stat: str) -> float:
         """打起来以后平均大约是多少。每层羁绊给主角的加成也是开战才有，真机铠壳、瓷偶的面板上都看不到。"""
-        amount = self.current(stat) + self.combat[stat]
+        amount = self.current(stat) + self.combat[stat] + self.mounting(stat)
         for tag, (other, each) in self.build.ranks.items():
             if other == stat:
                 amount += each * self.bonds()[tag] * self.build.gain.get(stat, 1)
         return amount
+
+    def mounting(self, stat: str) -> float:
+        """每打一场，主角的这项属性永久多多少。"""
+        total = self.swell.get(("主角", stat), 0)
+        for tag, (other, each) in self.build.accrues.items():
+            if other == stat:
+                total += each * self.bonds()[tag]
+        return total and total * self.build.gain.get(stat, 1)
+
+    def fought(self, wave: int) -> None:
+        """打完了第 wave 波。「战斗开始时」的加成每打一场就永久再加一次：真机卡牌皇后买贪婪以后，面板的伤害每波涨 5，奇怪饭团每波掉 2 点护甲。"""
+        for _ in range(wave - self.wave):
+            for tag, (stat, each) in self.build.accrues.items():
+                self.gain(stat, each * self.bonds()[tag])
+            for (who, stat), amount in self.swell.items():
+                if who == "主角":
+                    self.gain(stat, amount)
+                elif who == "旅伴":
+                    self.shared[stat] += amount
+                else:
+                    self.banded[who, stat] += amount
+            for key, amount in self.chested.items():
+                self.banded[key] += amount * self.boxes(1)
+            if keys := self.owned["万能钥匙"] + self.owned["无用钥匙"]:
+                self.gain("幸运", 3 * keys * self.boxes(1))
+            self.wave += 1
 
     @property
     def body(self) -> float:
@@ -432,12 +506,19 @@ class Purse:
             bonds.update(dict.fromkeys(BONDS, 1))
         return bonds
 
+    def boxes(self, waves: float) -> float:
+        """往后这几波大约一共开几个宝箱。"""
+        treasure = self.expected("寻宝")
+        return sum(min(1, waves - n) * _chests(treasure, self.rung(self.wave + n + 1)) for n in range(ceil(waves)))
+
     def grown(self, stat: str, shops: float) -> float:
         """再过几家店，自动成长会让这项属性多出多少，连同从别的属性折算来的。"""
         growth = self.build.growth
         total = shops * growth.get(stat, 0)
-        if stat == "幸运":
-            total += 3 * CHESTS * shops * (self.owned["万能钥匙"] + self.owned["无用钥匙"])
+        if stat == "额外伤害" and self.plan.hero == "斗笠客":
+            total += shops * self.build.gain[stat] * sum(HABITS[habit] * low * self.team[name] for name, (habit, low, _) in DRILLS.items())
+        if stat == "幸运" and (keys := self.owned["万能钥匙"] + self.owned["无用钥匙"]):
+            total += 3 * keys * self.boxes(shops)
         for source, item, ratio in _DERIVED.get(stat, ()):
             if self.owned[item] and source in growth:
                 now = self.current(source)
@@ -447,7 +528,7 @@ class Purse:
     def copy(self) -> Purse:
         """试算用的副本。不能用 replace，它会再发一遍开局的旅伴和属性。"""
         other = copy(self)
-        for name in ("owned", "team", "senior", "stats", "hidden", "combat", "shared", "banded", "brief", "lit"):
+        for name in ("owned", "team", "senior", "stats", "hidden", "combat", "shared", "banded", "swell", "chested", "drilled", "brief", "lit"):
             setattr(other, name, getattr(self, name).copy())
         return other
 
@@ -496,7 +577,10 @@ class Purse:
         for stat, links in LINKS.items():
             for item, other, ratio in links:
                 if item == name:
-                    self.gain(other, max(0, ratio * self.current(stat)))
+                    bonus = max(0, ratio * self.current(stat))
+                    self.gain(other, bonus)
+                    if other in self.build.lends:
+                        self.shared[other] += bonus
         if name in HEARTS:
             tags, extra = HEARTS[name]
             layers = sum(bonds[tag] for tag in tags)
@@ -516,6 +600,10 @@ class Purse:
                 self.gold += self.life // 10
                 self.gain("护甲", -2)
                 self.brief[self.wave, "怪物数量"] += 5
+            self.drill("饮料")
+        if self.plan.hero == "绽壳" and not card.companion and ITEMS[name].tier == 4:
+            self.team["随机旅伴"] += 1
+            self._welcome(1)
         if name in ("奇怪饭团", "廉价饭团"):
             self.eggs += 3
         if name == "尖刺瑜伽球" and self.plan.hero == "紫紫":
@@ -563,6 +651,12 @@ class Purse:
                 self.lit.add(tag)
                 for stat, amount in stats.items():
                     self.gain(stat, amount)
+                    self._spread(tag, stat, amount)
+
+    def _spread(self, tag: str, stat: str, amount: float) -> None:
+        """凑齐羁绊的加成旅伴也有：卡片上只有晨星写明「主角」。"""
+        if tag != "晨星" or stat in self.build.lends:
+            self.shared[stat] += amount
 
     @property
     def materials(self) -> Counter[str]:
@@ -608,6 +702,20 @@ class Purse:
             amount *= 1 if self.plan.hero == "袋袋" else 0.1
         elif when == "偶发":
             amount *= 0.35
+        if when == "开箱":
+            if tags:
+                self.chested[tags, stat] += amount
+                return
+            amount *= 0.35
+        if when == "每战":
+            if tags:
+                self.swell[tags, stat] += amount
+                return
+            if target != "主角" or stat in self.build.lends:
+                self.swell["旅伴", stat] += amount
+            if target != "旅伴":
+                self.swell["主角", stat] += amount
+            return
         if tags:
             self.banded[tags, stat] += amount
             return
@@ -642,9 +750,9 @@ def _rate(speed: float) -> float:
     return exp(0.011 * max(-CAPS["攻击速度"], min(speed, CAPS["攻击速度"]))) / 0.6
 
 
-def _chests(treasure: float) -> float:
-    """一波大约开几个宝箱。"""
-    return CHESTS * (1 + max(0, treasure) / 100)
+def _chests(treasure: float, rung: int) -> float:
+    """打第 rung 档怪的那一波大约开几个宝箱。"""
+    return CHESTS[rung - 1] * (1 + max(0, treasure) / 100)
 
 
 def _volley(shots: float) -> float:
@@ -691,14 +799,14 @@ def _strength(purse: Purse, wave: int) -> Strength:
         # 皇后受伤损失的生命上限无法恢复，打起来才涨的生命和以后买饮料涨的都不计。
         if name == "生命" and hero == "卡牌皇后":
             return purse.life
-        amount = purse.expected(name) + build.innate.get(name, 0) + purse.grown(name, shops)
+        amount = purse.expected(name) + build.innate.get(name, 0) + (shops and purse.grown(name, shops) + shops * purse.mounting(name))
         if not shops:
             amount += purse.brief[purse.wave, name]
         if name == "攻击速度":
             # 每店大约买一瓶多饮料
             amount += 3.6 * shops * (purse.owned["怪味饮料"] + purse.owned["诡道饮料"])
         elif name == "生命":
-            amount += shops * (1.2 * (purse.owned["清泉水"] + purse.owned["纯净水"]) + (_chests(purse.expected("寻宝")) if hero == "阿吞" else 0))
+            amount += 1.2 * shops * (purse.owned["清泉水"] + purse.owned["纯净水"]) + (purse.boxes(shops) if hero == "阿吞" else 0)
         return min(amount, caps.get(name, amount))
 
     luck, treasure, wage, speed, life = map(stat, ("幸运", "寻宝", "工资", "速度", "生命"))
@@ -710,6 +818,9 @@ def _strength(purse: Purse, wave: int) -> Strength:
 
     # 安比靠击飞打，每 3 点攻速让击飞间隔短 1%
     shots = _rate(stat("攻击速度")) if hero != "安比" else _rate(0) / (1 - stat("攻击速度") / 300)
+    if hero == "斗笠客":
+        # 基础间隔短两成，和攻速相乘，不占攻速的上限
+        shots /= 0.8
     base = 6 + sum(ratio * stat(name) for name, ratio in build.blow.items())
     if hero == "斗笠客":
         base += sum(n * _attached(MATES[name], stat) for name, n in purse.team.items() if name in MATES)
@@ -730,7 +841,7 @@ def _strength(purse: Purse, wave: int) -> Strength:
     # 旅伴各打各的，人越多越常一起打快死的那只，差不多强的 n 名合起来只有一名的 √n 倍；强弱不一时按平方和开方，添一名弱的也不会拖累别人。
     # 真机难度 5 的 50 多波，按场上怪数和挨打次数两头反推，旅伴的秒伤都只有主角同样秒伤的一半上下
     squad = []
-    for team, catalogue, anyone in ((purse.team, MATES, ANY_JUNIOR), (purse.senior, UPGRADED | ALTAR_MATES, ANY_SENIOR)):
+    for team, catalogue, anyone, senior in ((purse.team, MATES, ANY_JUNIOR, False), (purse.senior, UPGRADED | ALTAR_MATES, ANY_SENIOR, True)):
         for name, n in team.items():
             if n:
                 # 猎魔人跟着主角开火，不看自己的攻速
@@ -738,7 +849,7 @@ def _strength(purse: Purse, wave: int) -> Strength:
                 if hero == "比利":
                     # 旅伴自己不动手，比利暴击时才有一半机会补一枪
                     chasing = (chasing or 0) + 0.5 * critical / 100 * shots
-                squad += [_mate_damage(catalogue.get(name, anyone), purse, stat, health, boss, chasing)] * n
+                squad += [_mate_damage(name, catalogue.get(name, anyone), purse, stat, shops, health, boss, chasing, purse.drilling(name, senior, shops))] * n
     damage += 0.9 * hypot(*squad)
 
     contact, touches = stat("碰撞伤害"), 1.5
@@ -751,13 +862,16 @@ def _strength(purse: Purse, wave: int) -> Strength:
     damage += build.arms[3] * max(0, contact) * bonus * (1 + critical / 100) * touches
 
     owned = purse.owned
-    chests = _chests(treasure)
+    chests = _chests(treasure, rung)
     damage += (owned["安眠眼罩"] + owned["透光眼罩"]) * 0.2 * max(0, treasure) * crowd * chests / seconds
     damage += (owned["悲伤"] + owned["哀愁"]) * 0.2 * life / 3 * crowd
     damage += (owned["恐惧"] * 0.3 * max(0, luck) + owned["颤栗"] * 0.3 * max(0, wage)) * coins / seconds
     damage += (owned["虹彩光碟"] + owned["暗黑光碟"]) * 2 * max(0, stat("远程伤害")) * shots
     damage += owned["伪造工作证"] * 1.5 * max(0, wage) * min(1, range_)
     damage += (0.4 * owned["宇宙硬币"] + 0.4 * owned["热寂宇宙"] + 2 * owned["宇宙"]) * NEED[i] * level
+    # 每受一次伤，每只马克杯三成机会向前发 8 颗子弹。寂静闹钟扣的血也算受伤，攻略里这两样是一套
+    struck = owned["寂静闹钟"] + owned["聒噪的闹钟"] + (0.15 if hero == "老顽童" else HITS[i] / seconds * (1 - max(0, stat("闪避")) / 100))
+    damage += 0.3 * (owned["纪念马克杯"] + owned["赠品马克杯"]) * struck * hit * _volley(8) * range_
     if hero == "卡牌皇后":
         # 每挨一下就炸全场，小怪直接清空，首领掉 500
         damage += HITS[i] / seconds * (health * crowd + 500 * boss)
@@ -846,32 +960,64 @@ def _attached(mate: Mate, stat: Callable[[str], float]) -> float:
     return sum(int(share) / 100 * max(0, stat(source)) for share, source in _ATTACH.findall(mate.effect))
 
 
-def _mate_damage(mate: Mate, purse: Purse, stat: Callable[[str], float], health: float, boss: bool, chasing: float | None) -> float:
-    """一名旅伴的秒伤。只吃全队和旅伴加成，主角专属的攻速、远程伤害不算。chasing 是跟着主角开火的每秒打几次，自己动手的为 None。"""
+# 攻击力另按羁绊层数加：(哪种羁绊, 一级每层几点, 二级每层几点)。一级取自真机卡片「5(400%)」「5(300%)」，二级取自日文维基
+LAYERED = {"酋长": ("原始皮裙", 4, 8), "海盗": ("宝箱", 3, 6)}
+# 「战斗中，每有1名公主，此旅伴+1弹道」：数的是谁
+COUNTED = {"公主": "王子", "王子": "公主", "铁剑士": "铁剑士"}
+
+
+def _mate_damage(name: str, mate: Mate, purse: Purse, stat: Callable[[str], float], shops: int, health: float, boss: bool, chasing: float | None, drill: float) -> float:
+    """一名旅伴的秒伤。只吃全队和旅伴加成，主角专属的攻速、远程伤害不算。chasing 是跟着主角开火的每秒打几次，自己动手的为 None；
+    drill 是逛店时练出来的伤害。"""
     kind = {"近战": 1, "远程": 2}.get(mate.kind, 3)
     build = purse.build
     reach = build.arms[kind] if kind < 3 else min(build.arms[1], max(0.3, 0.5 * build.arms[3]))
+    reach *= PROWESS.get(name, 1)
     flat = {1: "近程伤害", 2: "远程伤害", 3: "碰撞伤害"}[kind]
-    own = Counter()
-    for effect in effects(mate.effect):
-        if effect.target == "此旅伴":
-            own[effect.stat] += effect.amount * (0.35 if effect.when == "偶发" else 1)
+    # 到这一波开打时已经又开战了几场
+    battles = shops + 1
+
+    def shared(stat: str) -> float:
+        amount = purse.shared[stat] + battles * purse.swell["旅伴", stat]
+        # 每店大约买一瓶多饮料，和主角一起涨
+        return amount + 3.6 * shops * (purse.owned["怪味饮料"] + purse.owned["诡道饮料"]) if stat == "攻击速度" else amount
+
+    own = Counter({"额外伤害": drill})
+    if name in COUNTED or name == "丛林人":
+        layers = purse.bonds()
+        count = layers["原始皮裙"] + layers["跳跳兔耳"] if name == "丛林人" else purse.team[COUNTED[name]] + purse.senior[COUNTED[name]]
+        for sign, amount, _, _, boosted in _BONUS.findall(mate.effect):
+            own[ALIASES.get(boosted, boosted)] += int(sign + amount) * count
+    else:
+        for effect in effects(mate.effect):
+            if effect.target == "此旅伴":
+                own[effect.stat] += effect.amount * (0.35 if effect.when == "偶发" else 1)
     for tag, extra in build.banner.items():
         if tag in mate.bonds:
             own.update(extra)
-    for (tags, boosted), amount in purse.banded.items():
-        if set(tags) & set(mate.bonds):
-            own[boosted] += amount
-    attack = (mate.attack or 30) + purse.shared[flat] + own[flat] + _attached(mate, stat)
-    attack *= max(0.1, 1 + (purse.shared["额外伤害"] + own["额外伤害"]) / 100)
-    shots = _volley(1 + own["弹道"] + purse.shared["弹道"]) + 0.9 * (1 - 0.6 ** max(0, purse.shared["穿透"] + own["穿透"]))
-    hit = _landed(max(1, attack), purse.shared["暴击率"], health, boss)
-    rate = _rate(purse.shared["攻击速度"] + own["攻击速度"]) if chasing is None else chasing
-    return reach * hit * shots * rate * _span(purse.shared["攻击范围"] + own["攻击范围"])
+    # 路上开的宝箱，这一波的只算一半
+    chests = purse.boxes(shops + 0.5) if purse.chested else 0
+    for times, table in ((1, purse.banded), (battles, purse.swell), (chests, purse.chested)):
+        for (tags, boosted), amount in table.items():
+            if tags not in ("主角", "旅伴") and set(tags) & set(mate.bonds):
+                own[boosted] += times * amount
+    attack = (mate.attack or 30) + shared(flat) + own[flat] + _attached(mate, stat)
+    if name in LAYERED:
+        tag, junior, senior = LAYERED[name]
+        attack += purse.bonds()[tag] * (senior if mate is UPGRADED[name] else junior)
+    attack *= max(0.1, 1 + (shared("额外伤害") + own["额外伤害"]) / 100)
+    # 弹道和穿透只管子弹，近战挥一下还是一下；跟着主角开火的都是子弹
+    bullets = kind == 2 or chasing is not None
+    shots = _volley(1 + own["弹道"] + shared("弹道")) + 0.9 * (1 - 0.6 ** max(0, shared("穿透") + own["穿透"])) if bullets else 1
+    hit = _landed(max(1, attack), shared("暴击率"), health, boss)
+    rate = _rate(shared("攻击速度") + own["攻击速度"]) if chasing is None else chasing
+    return reach * hit * shots * rate * _span(shared("攻击范围") + own["攻击范围"])
 
 
 # 每多活一波，赢面翻 e 倍值多少第一波金币
 ALIVE_WORTH = 60
+# 每隔一波打几折：后面的波次还有好几家店能补，眼前这波倒下就什么都没了。整局模拟三批种子各 1488 局，打折通关 106 局，不打折 76 局
+NEARER = 0.85
 # 以后一家店的道具从全是一级货变成没有一级货，值多少
 SHELF_WORTH = 120
 # 再逛一家店，秒伤、承伤通常各涨多少（取对数），各局相差多大。真机 25 局逐店重算的平均
@@ -915,7 +1061,7 @@ def _forecast(purse: Purse, wave: int) -> Odds:
     """照平常的势头一路买到第 wave 波，会是什么光景。"""
     now, i, shops = strength(purse, wave), purse.rung(wave) - 1, wave - purse.wave - 1
     damage = now.damage / (NEED[i] * TOUGHNESS[purse.plan.difficulty] * prod(purse.build.foes(wave)) * _throng(purse, wave)) * exp(PACE[0] * shops)
-    hits = HITS[i] / hypot(damage, HOPELESS) + SCRAPES * (i >= 4 and purse.plan.hero != "卡牌皇后") + LINGER[stance_for(purse.plan.hero)][i + 1 in BOSSES] * SECONDS[i]
+    hits = HITS[i] / hypot(damage, HOPELESS) + SCRAPES * max(0, i - 3) * (purse.plan.hero != "卡牌皇后") + LINGER[stance_for(purse.plan.hero)][i + 1 in BOSSES] * SECONDS[i]
     # 卡牌皇后的生命买不高
     lives = now.lives * exp(PACE[1] * shops * (purse.plan.hero != "卡牌皇后"))
     return Odds(damage, lives, hits * now.exposure, now.edge)
@@ -950,8 +1096,12 @@ def _alive(purse: Purse, wave: int) -> float:
         # 差得越多越没救，免得卖血买闹钟反而显得划算
         return DOOMED + lives
     if purse.plan.hero == "卡牌皇后":
-        # 挨一下少一点生命，再也不回来，得撑过前面每一波
-        hits += sum(_forecast(purse, sooner).hits for sooner in range(purse.wave + 1, wave))
+        # 挨一下少一点生命，再也不回来，得撑过前面每一波。隔得越远散布越大，单算后一波会比前一波还有把握
+        odds = total = 0.0
+        for shops, sooner in enumerate(range(purse.wave + 1, wave + 1)):
+            total += _forecast(purse, sooner).hits
+            odds = min(odds, _outlast(lives, total, LUCK ** 2 + DRIFT ** 2 * shops))
+        return odds
     return _outlast(lives, hits, LUCK ** 2 + DRIFT ** 2 * (wave - purse.wave - 1))
 
 
@@ -963,6 +1113,9 @@ def _loot(purse: Purse, wave: int) -> float:
     """
     share, ease = (0.65, 0.45) if purse.rung(wave) in BOSSES[:2] else (0.3, 2)
     odds = _forecast(purse, wave)
+    if purse.plan.hero == "橙橙" and purse.rung(wave) in BOSSES[:2]:
+        # 紧贴着的旅伴叠在首领身上一直撞，真机第 4、7 波 8 次实得是整份进账的 0.71~1.25 倍，平均 0.97
+        share = 0
     stuck = max(0, min(5 * (4 / 3 - odds.edge), 1)) * FOOTWORK[_footing(purse)]
     return (1 - share / (1 + ease * odds.damage ** 2)) * (1 - 2 / 3 * stuck)
 
@@ -974,9 +1127,9 @@ def _shelves(purse: Purse) -> float:
 
 def worth(purse: Purse) -> float:
     """整份家底值多少第一波金币，不含手上的钱。"""
-    total = _income(purse) + _ambition(purse, _urgency(purse)) + SHELF_WORTH * _shelves(purse)
-    # 前几波本来就不难，早早买下的伤害和生存却一直带到最后，所以剩下的每一波都算上
-    total += _care(purse) * ALIVE_WORTH * sum(_alive(purse, wave) for wave in range(purse.wave + 1, purse.final + 1))
+    total = purse.build.thrift * _income(purse) + _ambition(purse, _urgency(purse)) + SHELF_WORTH * _shelves(purse)
+    # 前几波本来就不难，早早买下的伤害和生存却一直带到最后，所以剩下的每一波都算上，越远的越轻
+    total += _care(purse) * ALIVE_WORTH * sum(NEARER ** (wave - purse.wave - 1) * _alive(purse, wave) for wave in range(purse.wave + 1, purse.final + 1))
     for name, (count, extra) in purse.build.core.items():
         total += extra * min(count, purse.owned[name])
     return total
@@ -986,7 +1139,7 @@ def _income(purse: Purse) -> float:
     """以后每波的进账按当时的物价折算，越晚拿到越不值钱。"""
     markdown = purse.markdown
     wage, treasure = purse.expected("工资"), purse.expected("寻宝")
-    pens = purse.owned["羽毛笔"]
+    pens, clocks = purse.owned["羽毛笔"], purse.owned["寂静闹钟"] + purse.owned["聒噪的闹钟"]
     # 紫紫的余钱一开战就没了。折到免费时，多带金币也买不到更多货，不计余钱的折扣收益。
     total = 0.0
     if purse.plan.hero != "紫紫" and markdown < purse.inflation:
@@ -996,9 +1149,11 @@ def _income(purse: Purse) -> float:
         chests = max(0, treasure + (purse.brief[purse.wave, "寻宝"] if shops == 1 else 0))
         # 刷新起价大约等于物价的一倍半，笔再多也只能减到零
         saved = 4 * min(pens, 1.5 * PRICE_LEVEL[wave - 1]) + 4 * purse.refund
-        earned = purse.income(wave) * _throng(purse, wave) * (1 + chests / 200) * _loot(purse, wave) + wage + saved + _sideline(purse, wave)
+        earned = purse.income(wave) * _throng(purse, wave) * (1 + chests / 200) * _loot(purse, wave) + wage + (shops - 1) * purse.mounting("工资") + saved + _sideline(purse, wave)
         if markdown < PRICE_LEVEL[wave - 1]:
             total += earned / (PRICE_LEVEL[wave - 1] - markdown) * SAVING ** shops
+        # 闹钟每次开战给 3 个蛋，打完这一波的祭坛就能花
+        total += 3 * clocks * EGG / PRICE_LEVEL[wave - 1] ** ALTAR_RISE * min(1, (purse.waves_left - shops + 1) / 3)
     return total
 
 
@@ -1024,6 +1179,8 @@ SHOP_BATCHES = 8
 PATIENCE = 0.6
 # 祭坛价随物价涨，但涨得慢一些
 ALTAR_RISE = 0.85
+# 一个蛋值多少第一波金币
+EGG = 7
 # 同一件货大约买几件以后就不再那么值钱
 ROOM = 3
 # 终结路牌每让人少打一波，和无限路牌本身，都值这么多
@@ -1055,7 +1212,7 @@ def _progress(name: str, purse: Purse, *, growing: bool = True) -> float:
         if goal == name:
             have = purse.current("弹道" if stat == "弹道数量" else stat)
             if growing:
-                have += purse.grown(stat, purse.waves_left) / 2
+                have += (purse.grown(stat, purse.waves_left) + purse.waves_left * purse.mounting(stat)) / 2
             # 分数倍率从 100 起步
             start = 100 if stat == "分数倍率" else 0
             return min(1, max(0, have - start) / (amount - start))
@@ -1190,7 +1347,7 @@ def _stock(hero: str, luck: int, altar: bool) -> tuple[tuple[Card, str, int, flo
             mates |= {name: UPGRADED[name] for name in mates if name in UPGRADED}
         for name, mate in mates.items():
             odds = MATE_CHANCE * (0.9 * seen.get(name, 0) / sum(seen.values()) + 0.1 / len(mates) if seen else 1 / len(mates))
-            stock.append((Card(name, True, mate.attack, (mate.effect,)), "金币", mate.price, odds))
+            stock.append((Card(name, True, mate.attack, (mate.effect,)), "金币", ABSORBED.get(name, mate.price) if hero == "斗笠客" else mate.price, odds))
     return tuple(stock)
 
 
@@ -1198,7 +1355,6 @@ def prospects(purse: Purse, kind: str) -> list[Prospect]:
     """再刷一批能指望些什么。"""
     before, found = worth(purse), []
     signs = SIGN_CHANCE if kind == "祭坛" and purse.signposted else 0
-    level = purse.inflation ** ALTAR_RISE if kind == "祭坛" else max(0, purse.inflation - purse.markdown)
     for card, currency, base, chance in _stock(purse.plan.hero, round(purse.current("幸运")), kind == "祭坛"):
         if card.name == ENDLESS and purse.plan.hero != "斗笠客":
             # 队里没有祭坛合成的旅伴就不会出
@@ -1207,6 +1363,7 @@ def prospects(purse: Purse, kind: str) -> list[Prospect]:
             chance *= 1 - signs
         if not chance:
             continue
+        level = purse.inflation ** ALTAR_RISE if kind == "祭坛" else purse.asking(card.companion)
         price = Price(currency, round(base * level), True)
         gain = _advantage(card, price, purse, before)
         if gain is not None and gain > 0:
@@ -1219,7 +1376,7 @@ def _egg(purse: Purse) -> float:
     """一个蛋留到下次祭坛值多少。祭坛隔几波才开一次，蛋价也在涨。"""
     if not purse.waves_left:
         return 0
-    return 7 / PRICE_LEVEL[purse.wave] ** ALTAR_RISE * min(1, purse.waves_left / 3)
+    return EGG / PRICE_LEVEL[purse.wave] ** ALTAR_RISE * min(1, purse.waves_left / 3)
 
 
 def _later(purse: Purse, kind: str, goods: list[Prospect]) -> dict[str, float]:
@@ -1232,7 +1389,7 @@ def _later(purse: Purse, kind: str, goods: list[Prospect]) -> dict[str, float]:
     elif not purse.waves_left or purse.plan.hero == "紫紫":
         gold = 0
     else:
-        future = sum((purse.income(wave) + purse.expected("工资") + purse.grown("工资", wave - purse.wave)) / PRICE_LEVEL[wave - 1]
+        future = sum((purse.income(wave) + purse.expected("工资") + purse.grown("工资", wave - purse.wave) + (wave - purse.wave - 1) * purse.mounting("工资")) / PRICE_LEVEL[wave - 1]
                      for wave in range(purse.wave + 1, purse.wave + purse.waves_left + 1))
         budget = purse.gold + max(0, future) * purse.inflation
         gold = shadow(goods, "金币", budget, SHOP_BATCHES * (purse.waves_left + 1), 0) * SAVING * purse.inflation / PRICE_LEVEL[purse.wave]

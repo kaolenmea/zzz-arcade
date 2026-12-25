@@ -389,7 +389,12 @@ class Purse:
     def hopeless(self) -> bool:
         """难度 5 求通关，前几家店没凑出像样的家底，不如重开。"""
         plan = self.plan
-        if not plan.clearing or plan.difficulty != 5 or plan.hero not in HOPE or self.wave not in (3, 4):
+        if not plan.clearing or plan.difficulty != 5:
+            return False
+        if self.build.staple and self.wave == 2:
+            name, count = self.build.staple
+            return self.owned[name] < count
+        if plan.hero not in HOPE or self.wave not in (3, 4):
             return False
         return sum(_alive(self, wave) for wave in range(self.wave + 1, self.final + 1)) < HOPE[plan.hero][self.wave - 3]
 
@@ -490,6 +495,13 @@ class Purse:
     def reach(self) -> float:
         """吸取范围是平常的几倍，减到底就得走到跟前才捡得到。"""
         return max(0, 1 + (self.current("吸取范围") + self.build.innate.get("吸取范围", 0)) / 100)
+
+    @property
+    def jackpot(self) -> float:
+        """战斗中开一个宝箱抵捡几枚金币，不算箱子里的钱。眼罩炸得死全场时，等于替自己解一次围；愤怒开箱回 12 点生命；钥匙每把多 3 点幸运。"""
+        health = 5 * 1.35 ** self.wave * TOUGHNESS[self.plan.difficulty]
+        blast = 0.2 * max(0, self.expected("寻宝")) * (self.owned["安眠眼罩"] + self.owned["透光眼罩"])
+        return 60 * min(1, blast / health) + 20 * (self.owned["愤怒"] + self.owned["恼火"]) + 3 * self.owned["万能钥匙"]
 
     @property
     def haste(self) -> float:
@@ -1203,6 +1215,10 @@ EGG = 7
 ROOM = 3
 # 终结路牌每让人少打一波，和无限路牌本身，都值这么多
 SIGN = 25
+# 照单子买的主角，祭坛上每付 1 点生命算多少：果恋 7 枚涨 5 点，单子上一枚当四五枚花
+LIFE_COST = 6
+# 国王带到几名旅伴算够，再买按几折算。真机一局带着七名，第 7 波后又花五百多枚买第八名，自己只有 48 点生命，第 8 波挨四下就要退
+ENOUGH, CROWDED = 6, 0.6
 
 
 # 要追的成就拿到一项值多少；没点名要追的，差一步能凑齐时值多少
@@ -1278,9 +1294,7 @@ def _banned(card: Card, purse: Purse) -> bool:
     if card.companion:
         if hero == "斗笠客":
             return purse.owned[name] >= (2 if name == "眯眼狐" else 5)
-        if any(goal in quest for goal in PARTY.values()):
-            return purse.merging(card)
-        return bool(build.mates_only) and name not in build.mates_only
+        return any(goal in quest for goal in PARTY.values()) and purse.merging(card)
     return purse.owned[name] >= build.core[name][0] if name in build.core else name in UNSURE
 
 
@@ -1290,25 +1304,31 @@ def value(card: Card, purse: Purse) -> float:
     return max(0.0, _advantage(card, free, purse, worth(purse)) or 0) * purse.inflation
 
 
-def _listed(card: Card, purse: Purse) -> float | None:
+def _listed(card: Card, price: Price, purse: Purse) -> float | None:
     """照单子买的主角，这件货值多少第一波金币。单子上没有的、买够了的、还没到时候的都不买。"""
     name = identity(card)
-    count, times, since = purse.build.menu.get(name, (0, 0, 0))
+    build = purse.build
+    count, times, since = build.menu.get(name, (0, 0, 0))
     if purse.owned[name] >= count or purse.wave < since:
+        return None
+    if build.recruits and purse.companions < len(build.starter) + 2 and not card.companion and price.currency == "金币" and name not in build.recruits:
         return None
     if card.companion:
         # 旅伴每名少 5 工资，早早买多了后面没钱：头两家店连自带的只带两名，往后每隔一家店多带一名。合成二级的不占名额
-        if purse.companions >= (purse.wave + 3) // 2 and not purse.merging(card):
+        most = purse.wave + 1 if build.recruits else (purse.wave + 3) // 2
+        if purse.companions >= most and not purse.merging(card):
             return None
+        # 靠旅伴打的主角，伤害够了以后先补主角自己的生命和护甲
+        times *= CROWDED if build.recruits and purse.companions >= ENOUGH else 1
         return times * (UPGRADED if _upgraded(card) else MATES)[name].price
-    # 只在祭坛出的都是三级货，按三级货的标价算
-    return times * (ITEMS[name].price or 28)
+    # 只在祭坛出的都是三级货，按三级货的标价算。付生命的，掉的生命也按单子上买生命的价扣
+    return times * (ITEMS[name].price or 28) - (LIFE_COST * price.amount if price.currency == "生命" else 0)
 
 
 def _advantage(card: Card, price: Price, purse: Purse, before: float) -> float | None:
     """买下以后家底的变化，不许买的为 None。付的生命直接体现在生存里，金币和蛋另算。"""
     if purse.build.menu and not purse.quest:
-        return _listed(card, purse)
+        return _listed(card, price, purse)
     if _banned(card, purse):
         return None
     name = identity(card)
@@ -1508,7 +1528,7 @@ def look_ahead(purse: Purse, kind: str, fee: int, rolls: int, posted: int) -> Ou
     """fee 是这次刷新要付的钱，posted 是不免费时的价。"""
     goods = prospects(purse, kind)
     later = _later(purse, kind, goods)
-    if not rolls:
+    if not rolls or fee and purse.wave == 1 and purse.build.recruits:
         return Outlook(float("-inf"), later, 0)
     altar = kind == "祭坛"
     currency, budget = ("蛋", purse.eggs) if altar else ("金币", max(0, purse.gold - fee))

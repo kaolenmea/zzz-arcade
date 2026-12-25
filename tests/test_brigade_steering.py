@@ -527,7 +527,7 @@ class LootTest(unittest.TestCase):
         return float(items[np.linalg.norm(items[:, :2] - spot, axis=1) < 60, 2].sum())
 
     def test_remembers_coins_that_scrolled_off_the_screen(self):
-        loot = Loot(MAGNET, True, False)
+        loot = Loot(MAGNET, True, False, 0)
         self.see(loot, 0.0, coins=[(60, 800), (70, 810), (900, 800)])
         # 镜头往右移了 200 像素，左边两枚看不见了；右边那枚应该看得见却没了
         for now in (1.0, 2.0):
@@ -539,7 +539,7 @@ class LootTest(unittest.TestCase):
         # 离主角 200 像素的金币刚从画面上消失：平常是吸走了，吸取范围减半的多半只是被挡住
         for grab, left in ((MAGNET, 0), (MAGNET / 2, 1)):
             with self.subTest(grab=grab):
-                loot = Loot(grab, True, False)
+                loot = Loot(grab, True, False, 0)
                 self.see(loot, 0.0, coins=[CENTER + (200, -25)])
                 self.see(loot, 0.1)
                 self.assertEqual(len(loot.worth(1.0, 30.0, 1.0)), left)
@@ -549,14 +549,23 @@ class LootTest(unittest.TestCase):
         heart = self.MIDDLE + (300, 800)
         for collector in (False, True):
             with self.subTest(collector=collector):
-                loot = Loot(MAGNET, True, collector)
+                loot = Loot(MAGNET, True, collector, 0)
                 self.see(loot, 0.0, hearts=[(300, 800)])
                 self.assertEqual(self.value(loot, heart, life=1.0) > 2 * Loot.UNIT, collector)
                 self.assertGreater(self.value(loot, heart, life=0.3), 0)
 
+    def test_a_jackpot_raises_only_the_chests(self):
+        """靠开箱清场的主角，宝箱比平常更值得去。"""
+        chest, heart = CENTER + (200, -25), CENTER - (300, 0)
+        plain, rich = (Loot(MAGNET, True, False, jackpot) for jackpot in (0, 40))
+        for loot in (plain, rich):
+            self.see(loot, 0.0, chests=[chest], hearts=[heart])
+        gain = rich.worth(0.5, 30.0, 1.0)[:, 2] - plain.worth(0.5, 30.0, 1.0)[:, 2]
+        self.assertEqual(sorted(gain.tolist()), [0, 40 * Loot.UNIT])
+
     def test_a_chest_has_to_be_walked_up_to(self):
         """宝箱不会吸过来。真机录像里走到 200 像素左右就当已经到手，转身走了，8 局多才打开二十来个。"""
-        loot, chest = Loot(MAGNET, True, False), CENTER + (200, -25)
+        loot, chest = Loot(MAGNET, True, False, 0), CENTER + (200, -25)
         self.see(loot, 0.0, chests=[chest])
         self.see(loot, 0.1)
         items = loot.worth(1.0, 30.0, 1.0)
@@ -572,7 +581,7 @@ class LootTest(unittest.TestCase):
         self.assertEqual(len(loot.worth(1.0, 30.0, 1.0)), 0)
 
     def test_saves_the_magnet_for_the_end_of_the_wave(self):
-        loot = Loot(MAGNET, True, False)
+        loot = Loot(MAGNET, True, False, 0)
         self.see(loot, 0.0, coins=[(100 + 60 * i, 800) for i in range(12)], magnets=[(800, 300)])
         spot = self.MIDDLE + (800, 300)
         self.assertEqual(self.value(loot, spot, left=30.0), 0)
@@ -585,7 +594,7 @@ class LootTest(unittest.TestCase):
 
     def test_only_hearts_count_when_money_is_useless(self):
         """真机卡牌皇后第 10 波首领早倒了，只剩 1 点生命还钻进成片的金币里，离打完只差 13 秒。"""
-        loot = Loot(MAGNET, False, False)
+        loot = Loot(MAGNET, False, False, 0)
         heart = self.MIDDLE + (300, 800)
         self.see(loot, 0.0, coins=[(100 + 60 * i, 300) for i in range(12)], hearts=[(300, 800)], chests=[(700, 500)], magnets=[(800, 700)])
         self.assertEqual(len(loot.worth(1.0, 30.0, 1.0)), 0)
@@ -597,7 +606,7 @@ class LootTest(unittest.TestCase):
                 self.assertFalse((loot.worth(1.0, 30.0, 1.0)[:, 2] > 0).any())
 
     def test_the_candy_left_by_a_fallen_boss_is_worth_a_lot(self):
-        loot = Loot(MAGNET, True, False)
+        loot = Loot(MAGNET, True, False, 0)
         spot = self.MIDDLE + (800, 300)
         with patch.object(pilot, "boss_life", side_effect=[0.5, None, None]), \
                 patch.object(pilot, "boss_spot", return_value=np.array([790.0, 310.0])):
@@ -610,7 +619,7 @@ class LootTest(unittest.TestCase):
         # 还没看见糖果，先认定在首领倒下的地方
         self.assertGreater(self.value(loot, spot), 100)
         self.see(loot, 2.0, candies=[(800, 300)])
-        plain = Loot(MAGNET, True, False)
+        plain = Loot(MAGNET, True, False, 0)
         self.see(plain, 2.0, candies=[(800, 300)])
         self.assertGreater(self.value(loot, spot), 20 * self.value(plain, spot))
         # 小怪掉在别处的还是平常的价
@@ -621,7 +630,7 @@ class LootTest(unittest.TestCase):
         self.assertEqual(self.value(loot, far), self.value(plain, far))
 
     def test_forgets_the_fall_when_the_life_bar_comes_back(self):
-        loot = Loot(MAGNET, True, False)
+        loot = Loot(MAGNET, True, False, 0)
         with patch.object(pilot, "boss_life", side_effect=[0.5, None, 0.5]), \
                 patch.object(pilot, "boss_spot", return_value=np.array([790.0, 310.0])):
             for now in (0.0, 1.0, 1.1):
@@ -632,7 +641,7 @@ class LootTest(unittest.TestCase):
     def test_does_not_guess_where_an_unseen_boss_is(self):
         # 只看到血条，没看清过身体
         with patch.object(pilot, "boss_life", side_effect=[0.05, None]), patch.object(pilot, "boss_spot", return_value=None):
-            loot = Loot(MAGNET, True, False)
+            loot = Loot(MAGNET, True, False, 0)
             for now, alive in ((0.0, True), (1.0, False)):
                 loot.watch_boss(None, self.MIDDLE, now)
                 self.assertEqual(loot.boss_alive, alive)
@@ -644,7 +653,7 @@ class LootTest(unittest.TestCase):
         for left, wanted in ((0.6, False), (0.05, True)):
             with self.subTest(left), patch.object(pilot, "boss_life", return_value=left), \
                     patch.object(pilot, "boss_spot", return_value=np.array([790.0, 310.0])):
-                loot = Loot(MAGNET, True, False)
+                loot = Loot(MAGNET, True, False, 0)
                 loot.watch_boss(None, self.MIDDLE, 0.0)
                 self.assertEqual(self.value(loot, spot) > 100, wanted)
 
@@ -669,7 +678,7 @@ class FightTest(unittest.TestCase):
             patch.object(pilot, "scan", return_value=scene_of([(600, 400)], [False])), patch.object(pilot, "boss_life", return_value=None),
             patch.object(pilot, "choose", return_value=(1, 60.0)) as plan,
         ):
-            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=speed, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=False, flee=False)
+            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=speed, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, jackpot=0, bumps=False, bleeds=False, flee=False)
         return keys, plan
 
     def test_lets_go_of_the_kick_as_soon_as_the_wave_ends(self):
@@ -697,7 +706,7 @@ class FightTest(unittest.TestCase):
                     patch.object(pilot, "scan", return_value=scene_of([(600, 400)], [False])), patch.object(pilot, "boss_life", return_value=None),
                     patch.object(pilot, "choose", side_effect=[(1, gap) for gap in gaps]),
                 ):
-                    pilot.fight(g, Mock(number=Mock(return_value=None)), speed=0, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=False, flee=False)
+                    pilot.fight(g, Mock(number=Mock(return_value=None)), speed=0, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, jackpot=0, bumps=False, bleeds=False, flee=False)
                 # 打完一波会再松两次
                 self.assertEqual([key for key in keys if key[1] == "j"][:len(kicks)], kicks)
                 self.assertEqual(keys.count(("按", "j")), kicks.count(("按", "j")))
@@ -724,7 +733,7 @@ class BumpTest(unittest.TestCase):
             patch.object(pilot, "scan", return_value=scene_of([], [])), patch.object(pilot, "boss_life", return_value=None),
             patch.object(pilot, "companions", return_value=np.float32([mate])), patch.object(pilot, "choose", return_value=(0, 9999.0)) as plan,
         ):
-            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=0, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=True, flee=False)
+            pilot.fight(g, Mock(number=Mock(return_value=None)), speed=0, haste=1.0, body=1.0, reach=1.0, stance=Stance.KITE, rest=None, paying=True, collector=False, jackpot=0, bumps=True, bleeds=False, flee=False)
         return keys, plan.call_args
 
     def test_kicks_a_companion_beside_and_walks_to_one_afar(self):

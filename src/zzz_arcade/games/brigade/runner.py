@@ -32,8 +32,8 @@ BANNER_BOX = (768, 300, 1156, 400)
 # 开始游戏时问要不要接着上次退出的那一局
 SAVE_BOX = (720, 504, 1192, 548)
 DROP_SAVE, LOAD_SAVE = (828, 628), (1126, 628)
-# 同一波最多读档重来几次，之后就打到底
-RETRIES = 8
+# 同一波最多读档重来几次，之后就打到底。重来一次不到一分钟，打回第 7 波要七八分钟，还不一定到得了，所以从第 7 波起多试几次
+RETRIES, LATE, LATE_RETRIES = 8, 6, 20
 DIFFICULTY_ROWS = (276, 416, 556, 696, 836)
 
 
@@ -69,8 +69,10 @@ def pick_hero(g, r, hero: str) -> bool:
                 return False
             g.key("j")
             g.wait(0.9)
-            expect(g, r, "难度")
-            return True
+            if expect(g, r, "难度", "选角") == "难度":
+                return True
+            # 刚用鼠标点进来时，第一次按键会被游戏吞掉
+            continue
         if name not in HEROES:
             raise Stop(f"选角页认不出主角名 {name!r}")
         row, col = divmod(HEROES.index(name), COLUMNS)
@@ -153,19 +155,30 @@ def answer_save(g, button: tuple[int, int], wait: float) -> None:
 
 def confirm_exit(g, r) -> str:
     """在退出确认框上点「确认」，返回退到了哪一页。"""
-    g.click(1264, 628, 1.8)
-    state = expect(g, r, "退出", "开始", "电玩店")
-    if state == "退出":
-        # 真机上弹窗早已显示完，点下去偶尔也没反应
+    # 真机上弹窗早已显示完，点下去也会没反应：对局里偶尔一次，从选角页退出时常常要点到第三下
+    for _ in range(5):
         g.click(1264, 628, 1.8)
-        state = expect(g, r, "开始", "电玩店")
+        state = expect(g, r, "退出", "开始", "电玩店")
+        if state != "退出":
+            return state
+    raise Stop("退出确认框点了五次都没反应")
+
+
+def press_start(g, r) -> str:
+    """在开始页点「开始」，返回进了哪一页。"""
+    g.click(1710, 1029, 1.0)
+    state = expect(g, r, "选角", "存档", "开始")
+    if state == "开始":
+        # 和退出确认框一样，点下去偶尔也没反应
+        g.click(1710, 1029, 1.0)
+        state = expect(g, r, "选角", "存档")
     return state
 
 
 def rewind(g, r) -> str:
     """快倒下时退出这一局再读档，回到离开上一家店的那一刻：买过的东西和剩下的钱都在，怪会重新来过。
 
-    倒下以后存档就没了。返回读档后的「商店」，或者慢了一步时所在的「结算」「开始」。
+    倒下以后存档就没了。返回读档后的「商店」，或者慢了一步时所在的「结算」「开始」「选角」。
     """
     g.key("esc")
     g.wait(1.2)
@@ -175,8 +188,9 @@ def rewind(g, r) -> str:
     if confirm_exit(g, r) == "电玩店":
         g.click(1710, 1029, 0.9)
         expect(g, r, "开始")
-    g.click(1710, 1029, 1.0)
-    expect(g, r, "存档")
+    if press_start(g, r) == "选角":
+        # 弹出退出确认框的那一刻已经倒下，没有存档可读了
+        return "选角"
     answer_save(g, LOAD_SAVE, 1.5)
     expect(g, r, "对局")
     return "商店"
@@ -195,10 +209,10 @@ def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] |
             then = "战斗"
             while then == "战斗":
                 # 第一波之前没有店，无尽波次之间也没有；卡牌皇后的生命不回满，退回去还是那么多
-                flee = retries < RETRIES and 0 < purse.wave < WAVES[plan.difficulty] and purse.rest is None
+                flee = retries < (LATE_RETRIES if purse.wave >= LATE else RETRIES) and 0 < purse.wave < WAVES[plan.difficulty] and purse.rest is None
                 fled = fight(
                     g, r, speed=stats["速度"], haste=purse.haste, body=purse.body, reach=purse.reach,
-                    stance=stance_for(plan.hero), rest=purse.rest, paying=purse.paying, collector=plan.hero == "老顽童", bumps=purse.build.bumps, flee=flee,
+                    stance=stance_for(plan.hero), rest=purse.rest, paying=purse.paying, collector=plan.hero == "老顽童", jackpot=purse.jackpot, bumps=purse.build.bumps, bleeds=plan.hero == "咬咬", flee=flee,
                 )
                 if fled:
                     retries += 1
@@ -212,7 +226,7 @@ def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] |
             if then == "结算":
                 expect(g, r, "结算", timeout=10)
                 return result(g.frame(), r)
-            if then == "开始":
+            if then in ("开始", "选角"):
                 log("没来得及退出就倒下了")
                 return None
         purse.fought(wave_number(g, r))
@@ -264,8 +278,7 @@ def inspect_goals(g, r, previous=None, *, log=None, on_progress=None) -> set[str
 def start(g, r, plan: Plan) -> bool:
     """从成就页开一局。主角还没解锁时返回 False，停在选角页。"""
     open_start_page(g, lambda *allowed: expect(g, r, *allowed))
-    g.click(1710, 1029, 1.0)
-    if expect(g, r, "选角", "存档") == "存档":
+    if press_start(g, r) == "存档":
         answer_save(g, DROP_SAVE, 1.2)
         expect(g, r, "选角")
     # 页面淡入完之前按键会被吞掉

@@ -424,6 +424,13 @@ class ValueTest(unittest.TestCase):
         for hero in ("盒壳", "滑滑", "卡牌国王"):
             self.assertFalse(any(Purse(Plan(hero, 5), wave=wave, life=2).hopeless for wave in range(1, 10)), hero)
 
+    def test_bitey_starts_over_without_two_gloves_before_the_third_wave(self):
+        """攻略：毛线手套是咬咬的核心，第 3 波前要有两个，不够就重开。"""
+        def hopeless(gloves: int) -> list[int]:
+            return [wave for wave in range(1, 10) if Purse(Plan("咬咬", 5), wave=wave, life=100, owned=Counter({"毛线手套": gloves})).hopeless]
+        self.assertEqual(hopeless(1), [2])
+        self.assertEqual(hopeless(2), [])
+
     def test_score_targets_value_the_multiplier_until_the_estimate_reaches_them(self):
         easy, hard = (Purse(Plan("阿工", 5, (goal,)), wave=5, life=40) for goal in (SCORE[50_000], SCORE[5_000_000]))
         sign = item(strategy.ENDLESS)
@@ -444,7 +451,7 @@ class ValueTest(unittest.TestCase):
     def test_guided_heroes_buy_only_what_is_on_the_list(self):
         """照攻略买的主角，单子外的货算式再喜欢也不买；够了数、没到时候的也不买。"""
 
-        for hero in ("盒壳", "滑滑", "卡牌国王"):
+        for hero in ("盒壳", "滑滑", "卡牌国王", "咬咬"):
             purse = Purse(Plan(hero, 5), wave=5, life=30, gold=300, stats=PANEL)
             for card in [item(name) for name in ITEMS] + [mate(name) for name in MATES if MATES[name].price]:
                 if card.name not in BUILDS[hero].menu:
@@ -465,6 +472,48 @@ class ValueTest(unittest.TestCase):
         self.assertGreater(value(mate("运动员"), purse), 0)
         purse.team["电视头"] = purse.owned["电视头"] = 2
         self.assertGreater(value(mate("电视头"), purse), 0)
+
+    def test_the_king_saves_up_for_companions(self):
+        """二级旅伴七八十枚起，头一家店花光了后面就一直买不起。新买到两名以前只补一点生命，不花钱刷新。"""
+        king = Purse(Plan("卡牌国王", 5), wave=1, life=18, gold=59, stats=PANEL)
+        self.assertEqual(look_ahead(king, "商店", 1, 20, 1).profit, float("-inf"))
+        king = Purse(Plan("卡牌国王", 5), wave=2, life=31, gold=110, stats=PANEL)
+        self.assertGreater(value(item("果恋"), king), 0)
+        self.assertEqual(value(item("毛线手套"), king), 0)
+        king.take(mate("猛力士", senior=True), coins(102))
+        self.assertEqual(value(item("毛线手套"), king), 0)
+        self.assertGreater(value(mate("小马"), king), 0)
+        king.take(mate("小马"), coins(25))
+        self.assertGreater(value(item("毛线手套"), king), 0)
+
+    def test_the_king_turns_to_his_own_life_once_he_has_enough_companions(self):
+        """真机国王第 7 波后有 763 枚，全花在第八名旅伴上，48 点生命过不了第 8 波。"""
+        def chosen(mates: int) -> set[str]:
+            king = Purse(Plan("卡牌国王", 5), wave=7, life=48, gold=600, stats=PANEL, senior=Counter({"铁剑士": 1, "猛力士": mates}))
+            offers = [Offer(0, coins(513), mate("灰法师", senior=True)), Offer(1, coins(162), item("遮阳帽")), Offer(2, coins(173), item("玫瑰矿泉水"))]
+            return {offer.card.name for offer in pick(offers, king, FREE)}
+        self.assertEqual(chosen(2), {"灰法师"})
+        self.assertEqual(chosen(6), {"遮阳帽", "玫瑰矿泉水"})
+
+    def test_bitey_takes_no_more_companions(self):
+        """咬咬只有自己和开局那名旅伴杀怪才回血，别的旅伴抢走击杀反而害事。"""
+        self.assertFalse(BUILDS["咬咬"].menu.keys() & MATES)
+
+    def test_guided_heroes_pay_life_only_when_it_is_worth_it(self):
+        """祭坛的平和水要付生命，价钱随波次涨：便宜时买，要掉大半条命就不买。"""
+        purse = Purse(Plan("卡牌国王", 5), wave=3, life=60, stats=PANEL)
+        water = item("平和水")
+        self.assertEqual([offer.card.name for offer in pick([Offer(0, Price("生命", 10, True), water)], purse, FREE)], ["平和水"])
+        self.assertEqual(pick([Offer(0, Price("生命", 45, True), water)], purse, FREE), [])
+
+    def test_chests_are_worth_more_with_sleep_masks(self):
+        """眼罩越多、寻宝越高，开箱炸得越狠；怪的生命逐波涨，同样的家底越往后越炸不动，炸死全场以后再多也不加。"""
+        def jackpot(wave: int, masks: int, treasure: int) -> float:
+            return Purse(Plan("滑滑", 5), wave=wave, life=40, owned=Counter({"安眠眼罩": masks}), stats={"寻宝": treasure}).jackpot
+        self.assertEqual(jackpot(3, 0, 100), 0)
+        self.assertLess(jackpot(6, 1, 60), jackpot(6, 2, 60))
+        self.assertLess(jackpot(8, 1, 60), jackpot(5, 1, 60))
+        self.assertEqual(jackpot(3, 5, 200), jackpot(3, 5, 300))
 
     def test_shell_puts_income_and_dodging_first(self):
         purse = Purse(Plan("盒壳", 5), wave=1, life=14, gold=53, stats=PANEL)
@@ -1472,7 +1521,7 @@ class BuildTest(unittest.TestCase):
         for hero, build in BUILDS.items():
             with self.subTest(hero):
                 self.assertFalse(set(build.core) & set(build.avoid))
-                self.assertLessEqual({*build.avoid, *build.mates_only}, known)
+                self.assertLessEqual({*build.avoid}, known)
                 self.assertLessEqual({name.removesuffix("二级") for name in build.starter}, known)
                 for name, (count, _) in build.core.items():
                     if name in ITEMS:
@@ -1485,7 +1534,9 @@ class BuildTest(unittest.TestCase):
             for wave in (1, 4, 7):
                 with self.subTest(hero, wave=wave):
                     purse = Purse(Plan(hero, 5), wave=wave, life=20 + 5 * wave, gold=100 * wave)
-                    self.assertGreater(look_ahead(purse, "商店", 1, 10, 1).profit, 0)
+                    # 先攒钱买旅伴的，头一家店只用那次免费的刷新
+                    fee = 0 if BUILDS[hero].recruits and wave == 1 else 1
+                    self.assertGreater(look_ahead(purse, "商店", fee, 10, 1).profit, 0)
 
 
 if __name__ == "__main__":

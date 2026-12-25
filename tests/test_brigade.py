@@ -147,6 +147,13 @@ class BrigadeRecognitionTest(unittest.TestCase):
         self.assertFalse(runner.pick_hero(g, self.reader, "凝视汪"))
         g.key.assert_not_called()
 
+    def test_confirms_the_hero_again_when_the_first_key_is_swallowed(self):
+        """真机从电玩店点进来，光标本来就停在盒壳上，第一下确认被游戏吞掉，一直停在选角页。"""
+        g = Mock()
+        with patch.object(runner, "expect", side_effect=["选角", "难度"]):
+            self.assertTrue(runner.pick_hero(g, Mock(**{"line.return_value": "盒壳"}), "盒壳"))
+        self.assertEqual([call.args[0] for call in g.key.call_args_list], ["j", "j"])
+
     def test_sees_the_chosen_difficulty(self):
         self.assertEqual(runner.chosen_difficulty(load_shot("难度页")), 2)
 
@@ -211,6 +218,10 @@ class BrigadeRecognitionTest(unittest.TestCase):
         # 买下的摊位已经空了，新旅伴手里的黄喇叭正好伸进价格牌
         with self.assertRaises(Blocked):
             self.read_prices("旅伴挡价格牌")
+
+    def test_an_empty_stall_behind_a_golden_weapon_is_still_empty(self):
+        """真机第 8 波后：右边一摊刚买空，旅伴的金色三叉戟伸到牌子上，站着等了八秒也没挪开。"""
+        self.assertEqual(self.read_prices("三叉戟挡空摊"), ("商店", [Price("金币", 120, True), Price("金币", 552, False), None]))
 
     def test_reads_price_through_floating_text(self):
         # 左边刚买下，「+2」飘字从中间的价格牌上经过
@@ -666,12 +677,15 @@ class BrigadeRunnerTest(unittest.TestCase):
         most = runner.RETRIES
         self.assertEqual(run("大壶", 5, [True, False], ["结算"]), ([True, True], 1))
         self.assertEqual(run("大壶", 5, [True] * most + [False, False], ["商店", "结算"]), ([True] * most + [False, True], most))
+        # 打回第 7 波太费时间，从那里起多试几次
+        late = runner.LATE_RETRIES
+        self.assertEqual(run("大壶", 6, [True] * late + [False, False], ["商店", "结算"]), ([True] * late + [False, True], late))
         self.assertEqual(run("大壶", 10, [False], ["结算"]), ([False], 0))
         self.assertEqual(run("卡牌皇后", 5, [False], ["结算"]), ([False], 0))
 
     def test_the_first_wave_has_nothing_to_go_back_to(self):
         with (
-            patch.object(runner, "read_stats", return_value=dict.fromkeys(STAT, 5)), patch.object(runner, "fighting", return_value=True), patch.object(runner, "expect"),
+            patch.object(runner, "read_stats", return_value=dict.fromkeys(STAT, 5) | {"寻宝": 0}), patch.object(runner, "fighting", return_value=True), patch.object(runner, "expect"),
             patch.object(runner, "fight", return_value=False) as fight, patch.object(runner, "after_wave", return_value="结算"), patch.object(runner, "result", return_value=(False, 1)),
         ):
             runner.climb(Mock(), Mock(), Plan("大壶", 5), log=Mock())
@@ -681,8 +695,14 @@ class BrigadeRunnerTest(unittest.TestCase):
         for pages, back, last in (
             (["退出", "开始", "存档", "对局"], "商店", runner.LOAD_SAVE),
             (["退出", "退出", "电玩店", "开始", "存档", "对局"], "商店", runner.LOAD_SAVE),
+            # 真机从选角页退出时，确认要点到第三下
+            (["退出", "退出", "退出", "开始", "存档", "对局"], "商店", runner.LOAD_SAVE),
+            # 真机点「开始」没反应，要再点一次
+            (["退出", "开始", "开始", "存档", "对局"], "商店", runner.LOAD_SAVE),
             (["结算"], "结算", None),
             (["开始"], "开始", None),
+            # 真机确认框弹出来时生命已经是 0/29，再点「开始」直接进了选角页
+            (["退出", "开始", "选角"], "选角", (1710, 1029)),
         ):
             g, left = Mock(), iter(pages)
 
@@ -701,10 +721,17 @@ class BrigadeRunnerTest(unittest.TestCase):
         low, over = load_shot("残血"), np.zeros((1028, 1030, 3), np.uint8)
         fine = load_shot("战斗弹幕")
         # 八十点生命剩四成，还差三秒时撑得过去；时间还长就撑不住。真机盒壳第 7 波就这样白退过一次
-        self.assertTrue(pilot.doomed(0.38, 20))
-        self.assertFalse(pilot.doomed(0.38, 3))
-        self.assertTrue(pilot.doomed(0.15, 3))
-        self.assertFalse(pilot.doomed(0.45, 40))
+        self.assertTrue(pilot.doomed(0.38, 20, False, 40, False))
+        self.assertFalse(pilot.doomed(0.38, 3, False, 40, False))
+        self.assertTrue(pilot.doomed(0.15, 3, False, 40, False))
+        self.assertFalse(pilot.doomed(0.45, 40, False, 40, False))
+        # 真机盒壳 90 点生命，第 8 波剩 11 秒、还有 36 点就退了，其实还能挨三下；首领波一下掉得多，早一点退
+        self.assertFalse(pilot.doomed(0.3, 11, False, 90, False))
+        self.assertTrue(pilot.doomed(0.3, 11, False, 90, True))
+        self.assertTrue(pilot.doomed(0.2, 11, False, 90, False))
+        # 咬咬匀速掉血，真机剩 11 秒、四成一时撑得到头
+        self.assertFalse(pilot.doomed(0.38, 11, True, 40, False))
+        self.assertTrue(pilot.doomed(0.2, 11, True, 40, False))
 
         def flees(shot: np.ndarray, flee: bool, left: float) -> bool:
             g, r, clock = Mock(), Mock(), itertools.count()
@@ -712,7 +739,7 @@ class BrigadeRunnerTest(unittest.TestCase):
             r.number.return_value = None
             with patch.object(pilot.Clock, "left", return_value=left), patch.object(pilot, "perf_counter", side_effect=itertools.count(0.0, 0.1)):
                 return pilot.fight(
-                    g, r, speed=0, haste=1, body=1, reach=1, stance=Stance.KITE, rest=None, paying=True, collector=False, bumps=False, flee=flee,
+                    g, r, speed=0, haste=1, body=1, reach=1, stance=Stance.KITE, rest=None, paying=True, collector=False, jackpot=0, bumps=False, bleeds=False, flee=flee,
                 )
 
         self.assertTrue(flees(low, True, 20.0))
@@ -723,7 +750,7 @@ class BrigadeRunnerTest(unittest.TestCase):
     def leave_shop(self, plan: Plan, stats: dict[str, int]):
         """从商店接着打一局：离店时面板是 stats，之后一波就结算。"""
         with (
-            patch.object(runner, "read_stats", side_effect=[dict.fromkeys(STAT, 5), stats]),
+            patch.object(runner, "read_stats", side_effect=[dict.fromkeys(STAT, 5) | {"寻宝": 0}, stats | {"寻宝": 0}]),
             patch.object(runner, "fighting", side_effect=[False, True]),
             patch.object(runner, "fight", return_value=False), patch.object(runner, "after_wave", return_value="结算"), patch.object(runner, "expect"),
             patch.object(runner, "result", return_value=(True, 1)), patch.object(runner, "wave_number", return_value=3),

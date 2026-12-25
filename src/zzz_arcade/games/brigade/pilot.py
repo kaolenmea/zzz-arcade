@@ -29,6 +29,11 @@ BUMP, BUMP_REACH = 24.0, 150
 # 拿真机难度 5 剩血到过四成半的 218 波回放，连同重来和倒下的代价，平均 259 秒过一波；一律四成要 422 秒，从不退要 441 秒。
 # 血条左端被头像挡着，见 health
 FLEE = (0.1, 0.03, 0.4)
+# 血厚的主角不用等到四成才算，剩这么多点就该退了：普通波一下十点上下，首领波十七点上下，再挨一下还来得及退出。
+# 真机盒壳 90 点生命、同一个存档的第 8 波：一律四成时 18 次平均撑 17.6 秒，这样算 8 次平均 22.4 秒，8 次都来得及退
+SPARE, BOSS_SPARE = 22, 30
+# 咬咬一直在匀速掉血，不是一下掉一截，照统一的线会退早：真机第 6 波每秒掉 2.5%，剩 11 秒、四成一时退了，其实撑得到头
+BLEEDING = (0.05, 0.02, 0.4)
 
 
 class Shots:
@@ -278,8 +283,8 @@ class Loot:
 
     KINDS = ("coins", "hearts", "eggs", "chests", "magnets", "candies")
     HEART, CHEST, MAGNET, CANDY = map(KINDS.index, ("hearts", "chests", "magnets", "candies"))
-    # 每一样的好处，单位是一枚金币的多少倍；开一个宝箱当场多 11 到 13 枚；首领倒下时留的糖果里那枚金币值一百多
-    WORTH, BOUNTY = np.array([1.0, 2.4, 2.0, 11.0, 0.0, 2.0]), 100.0
+    # 每一样的好处，单位是一枚金币的多少倍；蛋按 strategy.EGG 算；开一个宝箱当场多 11 到 13 枚；首领倒下时留的糖果里那枚金币值一百多
+    WORTH, BOUNTY = np.array([1.0, 2.4, 7.0, 11.0, 0.0, 2.0]), 100.0
     # 离首领最后露面的地方这么多像素以内的才是它留下的，别处的糖果是小怪掉的。真机看得清的 4 次都在 65 像素以内；
     # 首领倒下前要是正被怪挡着，还会再走出去百来像素
     SPILL = 200.0
@@ -293,12 +298,13 @@ class Loot:
     SIZE, SIDE = 48, 38
     LINGER = 0.5
 
-    def __init__(self, grab: float, paying: bool, collector: bool) -> None:
+    def __init__(self, grab: float, paying: bool, collector: bool, jackpot: float) -> None:
         """grab 是主角多近就能把东西吸过来，paying 是捡来的钱还有没有用，没用了就只捡心心；
-        collector 是满血也要捡心心，老顽童每捡一颗永久多 2 点幸运。"""
+        collector 是满血也要捡心心，老顽童每捡一颗永久多 2 点幸运；jackpot 是开一个宝箱在钱以外还抵几枚金币，见 Purse.jackpot。"""
         # 每一样走到多近算到手
         self.grab = np.where(np.arange(len(self.KINDS)) == self.CHEST, OPEN, grab)
         self.price = self.WORTH if paying else np.where(np.arange(len(self.KINDS)) == self.HEART, self.WORTH, 0)
+        self.price = self.price + jackpot * (np.arange(len(self.KINDS)) == self.CHEST)
         self.bounty = self.BOUNTY if paying else 0.0
         # 2 点幸运按店里的价要两三枚金币
         self.keepsake = 2.5 if collector and paying else 0.0
@@ -375,18 +381,20 @@ class Loot:
         return (items * (1, 1, self.UNIT, 1)).astype(np.float32)
 
 
-def doomed(life: float, left: float) -> bool:
-    """生命还剩 life（比例）、离这一波结束还有 left 秒时，算不算快倒下了。"""
-    floor, per_second, most = FLEE
+def doomed(life: float, left: float, bleeds: bool, full: float, boss: bool) -> bool:
+    """生命还剩 life（比例）、离这一波结束还有 left 秒时，算不算快倒下了。bleeds 是主角本来就一直在掉血，full 是生命上限，boss 是首领在场。"""
+    floor, per_second, most = BLEEDING if bleeds else FLEE
+    if not bleeds:
+        most = min(most, (BOSS_SPARE if boss else SPARE) / full)
     return life <= min(most, floor + per_second * left)
 
 
-def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: Stance, rest: float | None, paying: bool, collector: bool, bumps: bool, flee: bool) -> bool:
+def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: Stance, rest: float | None, paying: bool, collector: bool, jackpot: float, bumps: bool, bleeds: bool, flee: bool) -> bool:
     """按主角的打法打完当前这一波。flee 表示快倒下时不硬撑，立刻返回 True，由外面退出重来；打完了返回 False。speed 是主角的速度属性，haste 是怪比平常快几倍，body 和 reach 是体型和吸取范围的倍数，
-    rest 见 Nerve，paying 和 collector 见 Loot。bumps 表示要一直去撞自己的旅伴。"""
+    rest 见 Nerve，paying、collector 和 jackpot 见 Loot。bumps 表示要一直去撞自己的旅伴，bleeds 见 doomed。"""
     pace = BASE_SPEED * (1 + max(SLOWEST, speed) / 100)
     keys, shots, compass, charges, orders = Keys(g), Shots(), Compass(), Charges(), Orders()
-    clock, nerve, loot, skin = Clock(), Nerve(rest), Loot(MAGNET * reach, paying, collector), Skin(body)
+    clock, nerve, loot, skin = Clock(), Nerve(rest), Loot(MAGNET * reach, paying, collector, jackpot), Skin(body)
     mode = stance
     before = perf_counter()
     direction = 0
@@ -434,7 +442,7 @@ def fight(g, r, *, speed: int, haste: float, body: float, reach: float, stance: 
             rush = charges.update(scene, feet - (0, BODY), spot - feet, now)
             life, left = health(field), clock.left(now)
             nerve.watch(life, now)
-            low = low + 1 if doomed(life, left) else 0
+            low = low + 1 if doomed(life, left, bleeds, nerve.full, loot.boss_at is not None) else 0
             if flee and low >= 4:
                 return True
             loot.watch_boss(field, spot - feet, now)

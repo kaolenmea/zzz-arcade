@@ -28,6 +28,8 @@ CURRENCIES = {
     "商店": {"金币": ((12, 200, 200), (25, 255, 255))},
     "祭坛": {"蛋": ((78, 130, 130), (92, 255, 255)), "生命": ((164, 200, 160), (175, 255, 255))},
 }
+# 价格牌的木板
+_BOARD = (87, 112, 155), (137, 162, 205)
 # 摊位后面是橙色章鱼（商店）还是紫色魔王（祭坛）
 _KEEPER = (900, 190, 1020, 320)
 
@@ -112,6 +114,9 @@ def read_price(img: np.ndarray, box: tuple[int, int, int, int], kind: str, r) ->
     panel = img[top:bottom, left:right]
     white = cv2.inRange(panel, (200, 200, 200), (255, 255, 255))
     red = cv2.inRange(panel, (0, 0, 170), (90, 90, 255))
+    if cv2.inRange(panel, _BOARD[0], _BOARD[1]).mean() > 0.9 * 255:
+        # 右边是整块空木板：这一摊早卖掉了，金色的是旅伴手里伸过来的兵器。站着等，TA 也不会走开
+        return None
     affordable = bool(white.sum() > red.sum())
     amount = read_digits(img, (left, top, right, bottom), white if affordable else red, r)
     if amount is None:

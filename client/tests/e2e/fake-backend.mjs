@@ -15,10 +15,18 @@ if (pidFlagIndex === -1 || !/^\d+$/.test(process.argv[pidFlagIndex + 1] || '')) 
   process.exit(2)
 }
 
+const MACH25_NAMES = { zh: '25 马赫', en: 'Mach 25', ja: 'マッハ25', ko: '25마하' }
+const languageFlagIndex = process.argv.indexOf('--language')
+const mach25Name = MACH25_NAMES[process.argv[languageFlagIndex + 1]]
+if (languageFlagIndex === -1 || !mach25Name) {
+  process.stderr.write('Missing or invalid --language argument\n')
+  process.exit(2)
+}
+
 const GAMES = [
   {
     id: 'mach25',
-    name: '25 马赫',
+    name: mach25Name,
     subtitle: '全成就自动游玩 · 5 车 30 项成就',
     description: '自动扫描成就页、排局选车、赛道避障拾取并领取「25 马赫」成就奖励。',
     supportedPages: '电玩店卡带 / 开始游戏 / 选车 / 成就 / 结算页',

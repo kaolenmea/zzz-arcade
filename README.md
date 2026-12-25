@@ -1,6 +1,8 @@
 # 绝区零电玩店
 
-极简纯白浅色风 Windows 桌面自动化工具：Electron 客户端负责界面，Python 后台使用原生 Win32 `SendInput` 与 DXGI（`dxcam`）抓帧、内置本地 PP-OCRv6 模型，安装即用，无需外部一条龙 MCP。
+简体中文 | [English](README.en.md)
+
+极简纯白浅色风 Windows 桌面自动化工具：Electron 客户端负责界面，Python 后台使用原生 Win32 `SendInput` 与 DXGI（`dxcam`）抓帧、内置本地 PP-OCRv6 模型，安装即用。
 
 ## 已内置功能
 
@@ -24,12 +26,17 @@
 
 > 自动游玩会接管键鼠并领取对应小游戏的成就奖励，请留意游戏账号风险。
 
+## 界面语言
+
+界面支持简体中文、English、日本語和한국어。首次启动跟随系统语言，之后可以在页头右侧切换，选择会记住；待命、运行和安装更新时不能切换。
+
+只翻译程序自己的文字，车辆、角色、道具和成就的名字保留中文，方便和游戏画面对照。程序靠识别简体中文画面运行，换界面语言不会让它支持其他语言或其他服务器的游戏客户端。
+
 ## 客户端更新
 
-程序启动时在后台检查一次更新，页头右侧显示结果（点击可重新检查）。检查和下载都通过本机已登录的 [GitHub CLI](https://cli.github.com/) 进行：
+程序启动时在后台检查一次更新，页头右侧显示结果（点击可重新检查）。检查和下载都直接访问 GitHub，不需要登录，会沿用系统代理设置。
 
-1. 安装 GitHub CLI（`winget install -e --id GitHub.cli`），运行 `gh auth login` 登录任意 GitHub 账号。
-2. 页头下方出现「发现新版本 vX.Y.Z」横幅时点「立即更新」：程序下载安装包并核对大小与 SHA-256，然后关闭自身，静默安装完成后自动重新启动（会再次请求 UAC）。运行中不能更新。
+页头下方出现「发现新版本 vX.Y.Z」横幅时点「立即更新」：程序下载安装包并核对大小与 SHA-256，然后关闭自身，静默安装完成后自动重新启动（会再次请求 UAC）。运行中不能更新。
 
 一键更新仅支持从安装目录运行的正式安装版；源码运行时只提示有新版本。
 
@@ -68,6 +75,7 @@
 1. 在 `src/zzz_arcade/games/<game_id>/` 下实现 `ArcadeGame` 子类（定义 `meta` 与 `run(ctx, rounds, reader)`）。
 2. 在 `src/zzz_arcade/games/registry.py` 的 `get_games()` 中追加注册，客户端页头会自动出现游戏切换。
 3. 运行中用 `ctx.set_status(state, 文本)` 更新状态，用 `ctx.set_progress(标签, 已完成, 总数)` 上报进度，客户端会为每个标签显示一条进度条。
+4. 显示给用户的文字写成 `tr("第 {n} 局", n=1)`，并在 `src/zzz_arcade/messages.py` 里补上英、日、韩译文（`tests/test_i18n.py` 会检查有没有遗漏）。客户端自己的文字在 `client/src/shared/strings.ts`。
 
 ## 许可证
 

@@ -7,6 +7,7 @@ import threading
 from typing import BinaryIO
 
 from zzz_arcade.core.game_base import ArcadeGame, GameMeta
+from zzz_arcade.i18n import tr
 
 
 class ProtocolError(Exception):
@@ -16,10 +17,10 @@ class ProtocolError(Exception):
 def game_info(meta: GameMeta) -> dict:
     return {
         "id": meta.id,
-        "name": meta.name,
-        "subtitle": meta.subtitle,
-        "description": meta.description,
-        "supportedPages": meta.supported_pages,
+        "name": tr(meta.name),
+        "subtitle": tr(meta.subtitle),
+        "description": tr(meta.description),
+        "supportedPages": tr(meta.supported_pages),
         "defaultRounds": meta.default_rounds,
         "minRounds": meta.min_rounds,
         "maxRounds": meta.max_rounds,

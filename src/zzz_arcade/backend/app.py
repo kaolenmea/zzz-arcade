@@ -22,6 +22,7 @@ from zzz_arcade.core.ocr import Reader
 from zzz_arcade.core.runtime import RunContext, RunState, Stop
 from zzz_arcade.core.win32_input import is_admin
 from zzz_arcade.games.registry import get_games
+from zzz_arcade.i18n import tr
 
 
 class Backend:
@@ -72,12 +73,12 @@ class Backend:
             admin = self._admin_checker()
             self._checks["admin"] = {
                 "state": "ok" if admin else "fail",
-                "text": "已获取" if admin else "未获取，请右键以管理员身份运行",
+                "text": tr("已获取") if admin else tr("未获取，请右键以管理员身份运行"),
             }
-            self._checks["ocr"] = {"state": "loading", "text": "加载中"}
+            self._checks["ocr"] = {"state": "loading", "text": tr("加载中")}
             self._refresh_window()
-            self._send("run", state="idle", gameId=None, summary="等待启动")
-            self._log("正在加载本地 OCR 模型（PP-OCRv6）…")
+            self._send("run", state="idle", gameId=None, summary=tr("等待启动"))
+            self._log(tr("正在加载本地 OCR 模型（PP-OCRv6）…"))
             preload = self._spawn("ocr-preload", self._load_reader)
             try:
                 self._check_update()
@@ -138,17 +139,17 @@ class Backend:
         if kind == "stop":
             if self._ctx is not None:
                 self._ctx.request_stop()
-                self._log("已请求停止，等待当前操作安全结束…")
+                self._log(tr("已请求停止，等待当前操作安全结束…"))
         elif self._ctx is not None:
-            self._log(f"游戏正在运行，已忽略 {kind} 命令。", "warn")
+            self._log(tr("游戏正在运行，已忽略 {kind} 命令。", kind=kind), "warn")
         elif kind == "start":
             self._start(self._games[command["gameId"]], command["rounds"])
         elif self._update_busy:
-            self._log("更新任务正在进行中，请稍后再试。", "warn")
+            self._log(tr("更新任务正在进行中，请稍后再试。"), "warn")
         elif kind == "check_update":
             self._check_update()
         elif self._asset is None or self._install_dir is None:
-            self._log("当前没有可自动安装的更新。", "warn")
+            self._log(tr("当前没有可自动安装的更新。"), "warn")
         else:
             self._install_update(self._asset, self._install_dir)
 
@@ -168,23 +169,23 @@ class Backend:
         try:
             self._reader = self._reader_factory()
         except Exception as exc:
-            self._pending.put(partial(self._reader_loaded, f"加载失败：{exc}"))
+            self._pending.put(partial(self._reader_loaded, str(exc)))
         else:
             self._pending.put(partial(self._reader_loaded, None))
 
     def _reader_loaded(self, error: str | None) -> None:
         if error is None:
-            self._checks["ocr"] = {"state": "ok", "text": "PP-OCRv6 已加载"}
-            self._log("本地 OCR 模型加载完成。")
+            self._checks["ocr"] = {"state": "ok", "text": tr("PP-OCRv6 已加载")}
+            self._log(tr("本地 OCR 模型加载完成。"))
         else:
-            self._checks["ocr"] = {"state": "fail", "text": error}
-            self._log(f"本地 OCR 模型{error}", "error")
+            self._checks["ocr"] = {"state": "fail", "text": tr("加载失败：{error}", error=error)}
+            self._log(tr("本地 OCR 模型加载失败：{error}", error=error), "error")
         self._send("checks", **self._checks)
         self._reader_ready.set()
 
     def _start(self, game: ArcadeGame, rounds: int) -> None:
         game_id = game.meta.id
-        terminal = (RunState.DONE, "运行结束")
+        terminal = (RunState.DONE, tr("运行结束"))
 
         def status(state: RunState, summary: str) -> None:
             nonlocal terminal
@@ -208,20 +209,21 @@ class Backend:
                     ctx.check_stop()
                 ctx.check_stop()
                 if self._reader is None:
-                    raise Stop(f"OCR 模型未就绪：{self._checks['ocr']['text']}")
+                    raise Stop(tr("OCR 模型未就绪：{reason}", reason=self._checks["ocr"]["text"]))
                 game.run(ctx, rounds, self._reader)
             except Stop as exc:
-                self._pending.put(partial(self._log, f"停止：{exc}", "warn"))
+                self._pending.put(partial(self._log, tr("停止：{reason}", reason=exc), "warn"))
                 status(RunState.STOPPED, str(exc))
             except Exception as exc:
                 detail = f"{type(exc).__name__}: {exc}"
-                self._pending.put(partial(self._log, f"异常：{detail}", "error"))
+                self._pending.put(partial(self._log, tr("异常：{detail}", detail=detail), "error"))
                 status(RunState.ERROR, detail)
             self._pending.put(partial(self._finish, game_id, *terminal))
 
         self._ctx = ctx
         self._send("progress_reset")
-        self._send("run", state="armed", gameId=game_id, summary=f"准备启动 {game.meta.name}（最多 {rounds} 局）…")
+        self._send("run", state="armed", gameId=game_id,
+                   summary=tr("准备启动 {game}（最多 {rounds} 局）…", game=tr(game.meta.name), rounds=rounds))
         self._worker = self._spawn(f"game-{game_id}", play)
 
     def _finish(self, game_id: str, state: RunState, summary: str) -> None:
@@ -241,24 +243,24 @@ class Backend:
         def check() -> None:
             try:
                 asset = self._update_checker()
-            except (updates.UpdateError, ValueError, OSError) as exc:
-                self._pending.put(partial(self._update_failed, "检查更新失败", str(exc), None))
+            except (updates.UpdateError, ValueError) as exc:
+                self._pending.put(partial(self._update_failed, tr("检查更新失败"), str(exc), None))
             else:
                 self._pending.put(partial(self._checked, asset))
 
-        self._update("checking", "正在检查更新…")
+        self._update("checking", tr("正在检查更新…"))
         self._spawn("update-check", check)
 
     def _checked(self, asset: updates.ReleaseAsset | None) -> None:
         if asset is None:
-            self._update("latest", "已是最新")
+            self._update("latest", tr("已是最新"))
             return
-        message = f"发现新版本 v{asset.version}"
+        message = tr("发现新版本 v{version}", version=asset.version)
         self._update("available", message, asset)
         if self._install_dir is None:
-            self._log(f"{message}，一键更新仅支持安装版。")
+            self._log(tr("{message}，一键更新仅支持安装版。", message=message))
         else:
-            self._log(f"{message}，安装完成后会自动重启。")
+            self._log(tr("{message}，安装完成后会自动重启。", message=message))
 
     def _install_update(self, asset: updates.ReleaseAsset, install_dir: Path) -> None:
         def download() -> None:
@@ -270,7 +272,7 @@ class Backend:
                     shutil.rmtree(directory)
                     raise
             except (updates.UpdateError, OSError) as exc:
-                self._pending.put(partial(self._update_failed, "下载更新失败", str(exc), asset))
+                self._pending.put(partial(self._update_failed, tr("下载更新失败"), str(exc), asset))
             else:
                 self._pending.put(partial(launch, installer))
 
@@ -279,16 +281,16 @@ class Backend:
                 updates.launch_installer(installer, install_dir, self._client_pid)
             except (updates.UpdateError, OSError) as exc:
                 shutil.rmtree(installer.parent)
-                self._update_failed("启动安装程序失败", str(exc), asset)
+                self._update_failed(tr("启动安装程序失败"), str(exc), asset)
                 return
-            self._log("安装包校验通过，安装完成后会自动重启。")
-            self._update("installing", "正在安装更新…", asset)
+            self._log(tr("安装包校验通过，安装完成后会自动重启。"))
+            self._update("installing", tr("正在安装更新…"), asset)
 
-        self._update("downloading", f"正在下载 v{asset.version} 并校验 SHA-256…", asset)
+        self._update("downloading", tr("正在下载 v{version} 并校验 SHA-256…", version=asset.version), asset)
         self._spawn("update-download", download)
 
     def _update_failed(self, message: str, detail: str, asset: updates.ReleaseAsset | None) -> None:
-        reason = f"{message}：{detail}"
+        reason = tr("{message}：{detail}", message=message, detail=detail)
         self._log(reason, "error")
         summary = reason.partition("\n")[0]
         self._update("failed", summary if len(summary) <= 80 else summary[:79] + "…", asset)

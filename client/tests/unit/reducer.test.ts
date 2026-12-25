@@ -100,10 +100,11 @@ describe('appReducer & selectors', () => {
       window: { state: 'fail', text: '未检测到国服《绝区零》窗口' }
     })
     const missing = getMissingChecks(allFail.checks)
-    expect(missing.map((m) => m.key)).toEqual(['admin', 'window', 'ocr'])
-    expect(missing[0].solution).toContain('管理员')
-    expect(missing[1].solution).toContain('16:9')
-    expect(missing[2].detail).toBe('模型文件缺失')
+    expect(missing).toEqual([
+      { key: 'admin', detail: '未获取' },
+      { key: 'window', detail: '未检测到国服《绝区零》窗口' },
+      { key: 'ocr', detail: '模型文件缺失' }
+    ])
     expect(isReadyToStart(allFail)).toBe(false)
     expect(canStartRun(allFail)).toBe(false)
   })

@@ -15,6 +15,7 @@ from zzz_arcade.core.arcade import (
 from zzz_arcade.core.runtime import RunContext, RunState, Stop
 from zzz_arcade.games.snake import pilot
 from zzz_arcade.games.snake.goals import ALL, TITLE, scan, schedule
+from zzz_arcade.i18n import tr
 
 RESULT_TITLE_BOX = (670, 470, 860, 535)
 RESULT_SCORE_BOX = (670, 535, 1250, 605)
@@ -39,7 +40,7 @@ def result_score(img, r) -> str:
     text = r.line(img, RESULT_SCORE_BOX)
     matched = re.search(r"本次成绩\D*(\d+)", text)
     if not matched:
-        raise Stop(f"结算页本次成绩无法读取 {text!r}")
+        raise Stop(tr("结算页本次成绩无法读取 {text!r}", text=text))
     return matched.group(1)
 
 
@@ -84,8 +85,8 @@ def play(g, r, limit: int, ctx: RunContext | None = None) -> set[str]:
     def on_progress(count: int, _earned: list[str]) -> None:
         progress[0] = count
         if ctx is not None:
-            ctx.set_status(RunState.RUNNING, f"已核对成就 {count}/{total}")
-            ctx.set_progress("成就", count, total)
+            ctx.set_status(RunState.RUNNING, tr("已核对成就 {count}/{total}", count=count, total=total))
+            ctx.set_progress(tr("成就"), count, total)
 
     attempts: Counter[str] = Counter()
     pending = inspect_goals(g, r, log=log, on_progress=on_progress)
@@ -94,25 +95,24 @@ def play(g, r, limit: int, ctx: RunContext | None = None) -> set[str]:
         if not plan:
             break
         if ctx is not None:
-            ctx.set_status(RunState.RUNNING, f"第 {i + 1} 局 · {plan.mode}")
-            ctx.set_progress("局数", i + 1, limit)
-        log(f"第 {i + 1} 局  模式={plan.mode}")
+            ctx.set_status(RunState.RUNNING, tr("第 {n} 局 · {mode}", n=i + 1, mode=tr(plan.mode)))
+            ctx.set_progress(tr("局数"), i + 1, limit)
+        log(tr("第 {n} 局  模式={mode}", n=i + 1, mode=tr(plan.mode)))
         start(g, r)
         outcome = pilot.play(g, r, plan, log=log)
         score = wait_result(g, r)
-        log(
-            f"第 {i + 1} 局结算  本次成绩={score}"
-            f"  末长={outcome.length}  最长={outcome.max_length}"
-            f"  最长加速={outcome.longest_boost:.1f}s"
-        )
+        log(tr(
+            "第 {n} 局结算  本次成绩={score}  末长={length}  最长={longest}  最长加速={boost:.1f}s",
+            n=i + 1, score=score, length=outcome.length, longest=outcome.max_length, boost=outcome.longest_boost,
+        ))
         attempts[plan.mode] += 1
         pending = inspect_goals(g, r, pending, log=log, on_progress=on_progress)
     if pending:
-        log(f"达到本次局数上限，剩余 {sorted(pending)}")
+        log(tr("达到本次局数上限，剩余 {pending}", pending=sorted(pending)))
         if ctx is not None:
-            ctx.set_status(RunState.DONE, f"已跑满 {limit} 局 · 成就 {progress[0]}/{total}")
+            ctx.set_status(RunState.DONE, tr("已跑满 {limit} 局 · 成就 {count}/{total}", limit=limit, count=progress[0], total=total))
     else:
-        log(f"已复核 {total}/{total}。")
+        log(tr("已复核 {total}/{total}。", total=total))
         if ctx is not None:
-            ctx.set_status(RunState.DONE, f"已复核 {total}/{total} 全部完成")
+            ctx.set_status(RunState.DONE, tr("已复核 {total}/{total} 全部完成", total=total))
     return pending

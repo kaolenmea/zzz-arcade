@@ -1,3 +1,5 @@
+import type { Language } from './strings'
+
 export const PROTOCOL_VERSION = 1
 export const MAX_LOGS = 2000
 export const MAX_STDERR_LINES = 200
@@ -155,4 +157,5 @@ export interface ArcadeBridge {
   send: (command: RendererCommand) => Promise<void>
   openLogDir: () => Promise<void>
   relaunch: () => Promise<void>
+  setLanguage: (language: Language) => Promise<void>
 }

@@ -34,9 +34,7 @@ export type AppAction =
 
 export interface MissingCheckItem {
   key: 'admin' | 'window' | 'ocr'
-  label: string
   detail: string
-  solution: string
 }
 
 export const initialAppState: AppState = {
@@ -71,28 +69,13 @@ export function getMissingChecks(checks: ChecksEvent | null): MissingCheckItem[]
   if (!checks) return []
   const missing: MissingCheckItem[] = []
   if (checks.admin.state === 'fail') {
-    missing.push({
-      key: 'admin',
-      label: '管理员权限',
-      detail: checks.admin.text,
-      solution: '右键以管理员身份运行'
-    })
+    missing.push({ key: 'admin', detail: checks.admin.text })
   }
   if (checks.window.state === 'fail') {
-    missing.push({
-      key: 'window',
-      label: '游戏窗口',
-      detail: checks.window.text,
-      solution: '打开《绝区零》放到主屏，16:9 且 ≥1280×720'
-    })
+    missing.push({ key: 'window', detail: checks.window.text })
   }
   if (checks.ocr.state === 'fail') {
-    missing.push({
-      key: 'ocr',
-      label: 'OCR 模型',
-      detail: checks.ocr.text,
-      solution: '请打开日志目录查看失败原因'
-    })
+    missing.push({ key: 'ocr', detail: checks.ocr.text })
   }
   return missing
 }

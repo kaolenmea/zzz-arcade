@@ -10,6 +10,7 @@ import numpy as np
 from zzz_arcade.core.runtime import Stop
 from zzz_arcade.games.mach25.course import Course
 from zzz_arcade.games.mach25.goals import DUCK, UFO
+from zzz_arcade.i18n import tr
 
 TOP,END,FLOOR=470,850,1040
 CRUISE=249
@@ -636,12 +637,12 @@ def drive(g,r,plan,trace=None,log=None):
                     if r.line(track,(176,588,338,652))=="本轮得分":
                         score=r.line(track,(334,592,506,650))
                         emit=log if log is not None else (lambda msg: print(msg,flush=True))
-                        emit(f"结算 {score} 分，平均 {frames/(now-start):.1f} 帧/秒")
+                        emit(tr("结算 {score} 分，平均 {fps:.1f} 帧/秒",score=score,fps=frames/(now-start)))
                         if job:
                             job.result()
                         return score
                 if now-last_seen>7:
-                    raise Stop("赛道和结算均未识别，停止输入")
+                    raise Stop(tr("赛道和结算均未识别，停止输入"))
                 continue
             last_seen=now
             frames+=1
@@ -696,4 +697,4 @@ def drive(g,r,plan,trace=None,log=None):
                         lane+=1 if action[0]=="d" else -1
             if trace:
                 trace(track,now-start,pos,aim,items,action)
-    raise Stop("单局超过 6 分钟")
+    raise Stop(tr("单局超过 6 分钟"))

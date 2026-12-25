@@ -8,6 +8,7 @@ import sys
 import traceback
 
 from zzz_arcade import APP_NAME, __version__, paths
+from zzz_arcade.i18n import LANGUAGES, set_language
 
 
 def main(argv: list[str] | None = None, *, configure: Callable[[], None] | None = None) -> int:
@@ -20,7 +21,9 @@ def main(argv: list[str] | None = None, *, configure: Callable[[], None] | None 
         parser.add_argument("--version", action="store_true", help="输出版本号并退出")
         parser.add_argument("--check", action="store_true", help="执行环境与模型预检并退出")
         parser.add_argument("--client-pid", type=int, help="安装更新前需等待退出的客户端进程号")
+        parser.add_argument("--language", choices=LANGUAGES, default="zh", help="发给客户端的文字所用的语言")
         args = parser.parse_args(argv)
+        set_language(args.language)
         if args.client_pid is not None and args.client_pid <= 0:
             parser.error("--client-pid 必须是正整数")
         if args.version or args.check:

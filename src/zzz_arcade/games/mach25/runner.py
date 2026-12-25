@@ -8,6 +8,7 @@ from zzz_arcade.core.arcade import arcade_screen, expect_screen, open_achievemen
 from zzz_arcade.core.runtime import RunContext, RunState, Stop
 from zzz_arcade.games.mach25.goals import CARS, TITLE, scan, schedule
 from zzz_arcade.games.mach25.pilot import drive
+from zzz_arcade.i18n import tr
 
 
 def screen(img, r) -> str | None:
@@ -47,16 +48,16 @@ def start(g, r, plan) -> None:
         img = g.frame()
         name = r.line(img, (850, 493, 1070, 556))
         if name not in CARS or last == name:
-            raise Stop(f"未能确认选车切换 {last} → {name}")
+            raise Stop(tr("未能确认选车切换 {last} → {name}", last=last, name=name))
         if name == plan.car and (not plan.switch or i >= 10):
             if img[510:538, 665:720, 2].mean() < 200:
-                raise Stop(f"{name} 仍然锁定，请检查解锁条件")
+                raise Stop(tr("{name} 仍然锁定，请检查解锁条件", name=name))
             g.key("j")
             return
         last = name
         g.key("d")
         g.wait(0.36)
-    raise Stop("未找到目标车")
+    raise Stop(tr("未找到目标车"))
 
 
 def play(g, r, limit: int, trace=None, ctx: RunContext | None = None) -> set[str]:
@@ -66,8 +67,8 @@ def play(g, r, limit: int, trace=None, ctx: RunContext | None = None) -> set[str
     def on_progress(count: int, _earned: list[str]) -> None:
         progress[0] = count
         if ctx is not None:
-            ctx.set_status(RunState.RUNNING, f"已核对成就 {count}/30")
-            ctx.set_progress("成就", count, 30)
+            ctx.set_status(RunState.RUNNING, tr("已核对成就 {count}/{total}", count=count, total=30))
+            ctx.set_progress(tr("成就"), count, 30)
 
     attempts = Counter()
     pending = inspect_goals(g, r, log=log, on_progress=on_progress)
@@ -76,20 +77,20 @@ def play(g, r, limit: int, trace=None, ctx: RunContext | None = None) -> set[str
         if not plan:
             break
         if ctx is not None:
-            ctx.set_status(RunState.RUNNING, f"第 {i + 1} 局 · {plan.car} · {plan.mode}")
-            ctx.set_progress("局数", i + 1, limit)
-        log(f"第 {i + 1} 局  {plan.car}  {plan.mode}  切换十次={plan.switch}")
+            ctx.set_status(RunState.RUNNING, tr("第 {n} 局 · {car} · {mode}", n=i + 1, car=plan.car, mode=tr(plan.mode)))
+            ctx.set_progress(tr("局数"), i + 1, limit)
+        log(tr("第 {n} 局  {car}  {mode}  切换十次={switch}", n=i + 1, car=plan.car, mode=tr(plan.mode), switch=plan.switch))
         start(g, r, plan)
         drive(g, r, plan, trace=trace, log=log)
         attempts[plan.car, plan.mode] += 1
         g.wait(1.45)
         pending = inspect_goals(g, r, pending, log=log, on_progress=on_progress)
     if pending:
-        log(f"达到本次局数上限，剩余 {sorted(pending)}")
+        log(tr("达到本次局数上限，剩余 {pending}", pending=sorted(pending)))
         if ctx is not None:
-            ctx.set_status(RunState.DONE, f"已跑满 {limit} 局 · 成就 {progress[0]}/30")
+            ctx.set_status(RunState.DONE, tr("已跑满 {limit} 局 · 成就 {count}/{total}", limit=limit, count=progress[0], total=30))
     else:
-        log("已复核 30/30。")
+        log(tr("已复核 {total}/{total}。", total=30))
         if ctx is not None:
-            ctx.set_status(RunState.DONE, "已复核 30/30 全部完成")
+            ctx.set_status(RunState.DONE, tr("已复核 {total}/{total} 全部完成", total=30))
     return pending

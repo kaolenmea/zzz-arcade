@@ -35,6 +35,15 @@
   --radius-sm: 6px;
 }
 
+/* 同一个汉字在各语言里字形不同，按界面语言选字体 */
+:root:lang(ja) {
+  --font-sans: "Segoe UI", "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+}
+
+:root:lang(ko) {
+  --font-sans: "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif;
+}
+
 *,
 *::before,
 *::after {
@@ -57,14 +66,16 @@ body,
 }
 
 button,
-input {
+input,
+select {
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -129,7 +140,8 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: 16px;
-  min-width: 0;
+  /* 空间不够时先收起左边的副标题，再截断右边的更新失败提示 */
+  flex-shrink: 1000;
 }
 
 .brand {
@@ -149,6 +161,7 @@ input:focus-visible {
   font-weight: 600;
   color: var(--ink-1);
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .header-divider {
@@ -180,11 +193,15 @@ input:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* 放不下的副标题会换到第二行，被固定高度整个裁掉 */
 .game-selector-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  min-width: 0;
+  min-width: min-content;
+  height: 36px;
+  overflow: hidden;
 }
 
 .segmented {
@@ -199,6 +216,7 @@ input:focus-visible {
 }
 
 .segmented-item {
+  white-space: nowrap;
   height: 28px;
   padding: 0 12px;
   border: 1px solid transparent;
@@ -232,7 +250,8 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-shrink: 0;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .version-tag {
@@ -251,6 +270,28 @@ input:focus-visible {
 .update-status.is-accent {
   color: var(--accent);
   font-weight: 500;
+}
+
+.language-select {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg);
+  color: var(--ink-3);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.language-select:hover:not(:disabled) {
+  background-color: var(--surface);
+  color: var(--ink-1);
+}
+
+.language-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .update-latest-btn {
@@ -279,6 +320,7 @@ input:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .update-failed-text {
@@ -1397,6 +1439,10 @@ input:focus-visible {
   .app-header {
     padding: 0 20px;
     height: 56px;
+  }
+
+  .brand-name {
+    display: none;
   }
 
   .update-banner {

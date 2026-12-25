@@ -8,6 +8,7 @@ from zzz_arcade.core.arcade import arcade_screen, expect_frame, expect_screen, o
 from zzz_arcade.core.runtime import RunContext, RunState, Stop
 from zzz_arcade.games.hound import pilot
 from zzz_arcade.games.hound.goals import ALL, TITLE, scan
+from zzz_arcade.i18n import tr
 
 RESULT_SCORE_BOX = (800, 575, 1215, 630)
 RESULT_BEST_BOX = (800, 650, 1215, 705)
@@ -62,7 +63,7 @@ def result_depth(g, r) -> int:
     text = r.line(img, RESULT_SCORE_BOX)
     matched = re.search(r"本次成绩\D*(\d+)", text)
     if not matched:
-        raise Stop(f"结算页本次成绩无法读取 {text!r}")
+        raise Stop(tr("结算页本次成绩无法读取 {text!r}", text=text))
     return int(matched.group(1))
 
 
@@ -74,28 +75,31 @@ def play(g, r, limit: int, ctx: RunContext | None = None) -> set[str]:
     def on_progress(count: int, _earned: list[str]) -> None:
         progress[0] = count
         if ctx is not None:
-            ctx.set_status(RunState.RUNNING, f"已核对成就 {count}/{total}")
-            ctx.set_progress("成就", count, total)
+            ctx.set_status(RunState.RUNNING, tr("已核对成就 {count}/{total}", count=count, total=total))
+            ctx.set_progress(tr("成就"), count, total)
 
     pending = inspect_goals(g, r, log=log, on_progress=on_progress)
     for i in range(limit):
         if not pending:
             break
         if ctx is not None:
-            ctx.set_status(RunState.RUNNING, f"第 {i + 1} 局")
-            ctx.set_progress("局数", i + 1, limit)
-        log(f"第 {i + 1} 局")
+            ctx.set_status(RunState.RUNNING, tr("第 {n} 局", n=i + 1))
+            ctx.set_progress(tr("局数"), i + 1, limit)
+        log(tr("第 {n} 局", n=i + 1))
         start(g, r)
         outcome = pilot.play(g, r, lambda img: finished(img, r), pending, log=log)
         depth = result_depth(g, r)
-        log(f"第 {i + 1} 局结算  深度={depth}  得分={outcome.status.score}  用时={outcome.seconds:.0f}s  丢命={outcome.deaths}")
+        log(tr(
+            "第 {n} 局结算  深度={depth}  得分={score}  用时={seconds:.0f}s  丢命={deaths}",
+            n=i + 1, depth=depth, score=outcome.status.score, seconds=outcome.seconds, deaths=outcome.deaths,
+        ))
         pending = inspect_goals(g, r, pending, log=log, on_progress=on_progress)
     if pending:
-        log(f"达到本次局数上限，剩余 {sorted(pending)}")
+        log(tr("达到本次局数上限，剩余 {pending}", pending=sorted(pending)))
         if ctx is not None:
-            ctx.set_status(RunState.DONE, f"已跑满 {limit} 局 · 成就 {progress[0]}/{total}")
+            ctx.set_status(RunState.DONE, tr("已跑满 {limit} 局 · 成就 {count}/{total}", limit=limit, count=progress[0], total=total))
     else:
-        log(f"已复核 {total}/{total}。")
+        log(tr("已复核 {total}/{total}。", total=total))
         if ctx is not None:
-            ctx.set_status(RunState.DONE, f"已复核 {total}/{total} 全部完成")
+            ctx.set_status(RunState.DONE, tr("已复核 {total}/{total} 全部完成", total=total))
     return pending

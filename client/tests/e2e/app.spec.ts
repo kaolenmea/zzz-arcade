@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 
@@ -16,11 +17,14 @@ interface AppHandle {
   consoleErrors: string[]
   pageErrors: string[]
   cmdLogFile: string
+  userDataDir: string
 }
 
 async function launchApp(
   scenario: string,
-  extraEnv: Record<string, string> = {}
+  extraEnv: Record<string, string> = {},
+  locale = 'zh-CN',
+  userDataDir = mkdtempSync(path.join(tmpdir(), 'zzz-arcade-e2e-'))
 ): Promise<AppHandle> {
   const cmdLogFile = path.join(CMD_LOG_DIR, `${scenario}-${Date.now()}.jsonl`)
   rmSync(cmdLogFile, { force: true })
@@ -35,7 +39,7 @@ async function launchApp(
   Object.assign(env, extraEnv)
 
   const app = await electron.launch({
-    args: ['--no-sandbox', CLIENT_DIR],
+    args: ['--no-sandbox', `--lang=${locale}`, `--user-data-dir=${userDataDir}`, CLIENT_DIR],
     env
   })
 
@@ -54,14 +58,15 @@ async function launchApp(
 
   await page.waitForLoadState('domcontentloaded')
   await expect(page.locator('.app-shell')).toBeVisible()
-  return { app, page, consoleErrors, pageErrors, cmdLogFile }
+  return { app, page, consoleErrors, pageErrors, cmdLogFile, userDataDir }
 }
 
-async function closeApp(handle: AppHandle): Promise<void> {
+async function closeApp(handle: AppHandle, keepUserData = false): Promise<void> {
   expect(handle.consoleErrors, `console errors: ${handle.consoleErrors.join('; ')}`).toEqual([])
   expect(handle.pageErrors, `page errors: ${handle.pageErrors.join('; ')}`).toEqual([])
   await handle.app.close()
   rmSync(handle.cmdLogFile, { force: true })
+  if (!keepUserData) rmSync(handle.userDataDir, { recursive: true, force: true })
 }
 
 async function captureVisibleRects(page: Page): Promise<Array<{ id: string; x: number; y: number; w: number; h: number }>> {
@@ -371,6 +376,7 @@ test('update available banner transitions downloading -> installing and quits ap
 
   await closePromise
   rmSync(handle.cmdLogFile, { force: true })
+  rmSync(handle.userDataDir, { recursive: true, force: true })
   expect(handle.consoleErrors).toEqual([])
   expect(handle.pageErrors).toEqual([])
 })
@@ -472,6 +478,50 @@ test('minimum window size 860x600 stacks layout cleanly with zero hover shift', 
 
     await assertHoverStability(page, 'narrow-860x600')
     await saveScreen(page, '11-narrow-860x600.png')
+  } finally {
+    await closeApp(handle)
+  }
+})
+
+test('interface follows the system language, switches on demand and remembers the choice', async () => {
+  let handle = await launchApp('happy-path', {}, 'ja-JP')
+  const { userDataDir } = handle
+  const languageSelect = () => handle.page.getByTestId('language-select')
+  const windowTitle = () =>
+    handle.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())
+
+  try {
+    await expect(languageSelect()).toHaveValue('ja')
+    await expect(handle.page.getByTestId('start-btn')).toContainText('開始')
+    await expect(handle.page.locator('.app-header')).toContainText('マッハ25')
+
+    for (const [language, htmlLang, start, game, title] of [
+      ['ko', 'ko', '시작', '25마하', 'ZZZ Arcade'],
+      ['zh', 'zh-CN', '开始', '25 马赫', '绝区零电玩店'],
+      ['en', 'en', 'Start', 'Mach 25', 'ZZZ Arcade']
+    ]) {
+      await languageSelect().selectOption(language)
+      await expect(handle.page.getByTestId('start-btn')).toContainText(start)
+      await expect(handle.page.locator('.app-header')).toContainText(game)
+      await expect(handle.page.locator('html')).toHaveAttribute('lang', htmlLang)
+      await expect(languageSelect()).toHaveValue(language)
+      await expect(languageSelect()).toBeEnabled()
+      await expect.poll(windowTitle).toBe(title)
+    }
+
+    // 运行中不能切换，否则会打断游戏
+    await handle.page.getByTestId('start-btn').click()
+    await expect(languageSelect()).toBeDisabled()
+    await expect(handle.page.getByTestId('result-banner')).toBeVisible()
+    await expect(languageSelect()).toBeEnabled()
+  } finally {
+    await closeApp(handle, true)
+  }
+
+  handle = await launchApp('happy-path', {}, 'ja-JP', userDataDir)
+  try {
+    await expect(languageSelect()).toHaveValue('en')
+    await expect(handle.page.getByTestId('start-btn')).toContainText('Start')
   } finally {
     await closeApp(handle)
   }

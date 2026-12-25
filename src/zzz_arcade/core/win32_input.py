@@ -1,4 +1,4 @@
-"""原生 Win32 SendInput 键鼠输入驱动，无需依赖外部一条龙 MCP。"""
+"""原生 Win32 SendInput 键鼠输入驱动。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import sys
 from time import monotonic, sleep
 
 from zzz_arcade.core.runtime import Stop
+from zzz_arcade.i18n import tr
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -172,7 +173,7 @@ class Win32Input:
     def _send(self, inp: INPUT) -> None:
         sent = self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
         if sent != 1:
-            raise Stop("Win32 输入被拦截，请以管理员身份运行「绝区零电玩店」")
+            raise Stop(tr("Win32 输入被拦截，请以管理员身份运行「绝区零电玩店」"))
 
     def key_down(self, key: str) -> None:
         vk = resolve_vk(key)
@@ -192,7 +193,7 @@ class Win32Input:
 
     def click_screen(self, sx: int, sy: int) -> None:
         if not self.user32.SetCursorPos(int(sx), int(sy)):
-            raise Stop(f"移动光标失败 ({sx}, {sy})")
+            raise Stop(tr("移动光标失败 ({x}, {y})", x=sx, y=sy))
         sleep(0.015)
         self._send(build_mouse_input(MOUSEEVENTF_LEFTDOWN))
         try:

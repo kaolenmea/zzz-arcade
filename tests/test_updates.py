@@ -1,6 +1,8 @@
 import base64
 import ctypes
 import hashlib
+from http.client import IncompleteRead
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, call, patch
+from urllib.error import HTTPError, URLError
 
 from zzz_arcade import updates
 from zzz_arcade.updates import available_version
@@ -57,29 +60,26 @@ class ReleaseVersionTests(unittest.TestCase):
             updates.select_update(json.dumps(release).encode())
 
 
-class GhCliTests(unittest.TestCase):
-    def test_gh_uses_latest_release_endpoint_and_reports_failures(self):
-        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
-            [], 0, stdout=_release_payload(b"setup"), stderr=b"",
-        )) as run:
+class GitHubTests(unittest.TestCase):
+    def test_check_reads_latest_release_without_login(self):
+        with patch.object(updates, "urlopen", return_value=io.BytesIO(_release_payload(b"setup"))) as request:
             self.assertEqual(updates.check_for_update().version, "99.0.0")
-            self.assertEqual(run.call_args.args[0], ["gh", "api", "repos/kaolenmea/zzz-arcade/releases/latest"])
-        with patch.object(subprocess, "run", side_effect=FileNotFoundError), self.assertRaisesRegex(
-            updates.UpdateError, "未找到 GitHub CLI.*gh auth login",
+        self.assertEqual(request.call_args.args,
+                         ("https://api.github.com/repos/kaolenmea/zzz-arcade/releases/latest",))
+
+    def test_network_failures_become_readable_errors(self):
+        dropped = MagicMock()
+        dropped.__enter__.return_value.read.side_effect = [b"{", IncompleteRead(b"")]
+        for result, message in (
+            (HTTPError("", 403, "rate limit exceeded", None, None), "限制了访问次数.*HTTP 403"),
+            (HTTPError("", 429, "Too Many Requests", None, None), "限制了访问次数.*HTTP 429"),
+            (HTTPError("", 404, "Not Found", None, None), "返回错误.*HTTP 404"),
+            (URLError("getaddrinfo failed"), "连接 GitHub 失败.*getaddrinfo failed"),
+            (TimeoutError("timed out"), "连接 GitHub 失败.*timed out"),
+            (dropped, "连接 GitHub 失败.*IncompleteRead"),
         ):
-            updates.check_for_update()
-        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 30)), \
-                self.assertRaisesRegex(updates.UpdateError, "超时"):
-            updates.check_for_update()
-        for code, stderr, message in (
-            (4, b"authentication required", "未登录.*authentication required"),
-            (1, b"gh: Bad credentials (HTTP 401)", "重新运行.*Bad credentials"),
-            (1, b"gh: Not Found (HTTP 404)", "仓库访问权限.*HTTP 404"),
-            (1, b"network failed", "执行失败.*network failed"),
-        ):
-            with self.subTest(stderr=stderr), patch.object(
-                subprocess, "run", return_value=subprocess.CompletedProcess([], code, stderr=stderr),
-            ), self.assertRaisesRegex(updates.UpdateError, message):
+            with self.subTest(message=message), patch.object(updates, "urlopen", side_effect=[result]), \
+                    self.assertRaisesRegex(updates.UpdateError, message):
                 updates.check_for_update()
 
     def test_download_verifies_size_and_digest(self):
@@ -87,20 +87,16 @@ class GhCliTests(unittest.TestCase):
         asset = updates.select_update(_release_payload(data))
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-
-            def fake_download(args, **_kwargs):
-                (directory / asset.name).write_bytes(written)
-                return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
-
-            written = data
-            with patch.object(subprocess, "run", side_effect=fake_download) as run:
-                self.assertEqual(updates.download_asset(asset, directory), directory / asset.name)
-            self.assertEqual(run.call_args.args[0], [
-                "gh", "release", "download", "v99.0.0", "--repo", "kaolenmea/zzz-arcade",
-                "--pattern", "ZZZ-Arcade-Setup-99.0.0.exe", "--dir", str(directory),
-            ])
-            for written, message in ((b"setup!", "大小不一致"), (b"SETUP", "SHA-256 摘要不一致")):
-                with self.subTest(written=written), patch.object(subprocess, "run", side_effect=fake_download), \
+            with patch.object(updates, "urlopen", return_value=io.BytesIO(data)) as request:
+                path = updates.download_asset(asset, directory)
+            self.assertEqual(path, directory / "ZZZ-Arcade-Setup-99.0.0.exe")
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(request.call_args.args, (
+                "https://github.com/kaolenmea/zzz-arcade/releases/download/v99.0.0/ZZZ-Arcade-Setup-99.0.0.exe",
+            ))
+            for received, message in ((b"setup!", "大小不一致"), (b"SETUP", "SHA-256 摘要不一致")):
+                with self.subTest(received=received), \
+                        patch.object(updates, "urlopen", return_value=io.BytesIO(received)), \
                         self.assertRaisesRegex(updates.UpdateError, message):
                     updates.download_asset(asset, directory)
 

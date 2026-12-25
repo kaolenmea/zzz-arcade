@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 import threading
 
+from zzz_arcade.i18n import tr
+
 
 class Stop(Exception):
     """正常中止当前自动化流程（热键、切窗、识别失败或用户取消）。"""
@@ -50,4 +52,4 @@ class RunContext:
 
     def check_stop(self) -> None:
         if self.stop_event.is_set():
-            raise Stop("已手动停止")
+            raise Stop(tr("已手动停止"))

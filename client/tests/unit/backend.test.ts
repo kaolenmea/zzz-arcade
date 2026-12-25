@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamEvent } from '@shared/protocol'
+import { STRINGS } from '@shared/strings'
 import { BackendProcess } from '../../src/main/backend'
 
 function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
@@ -55,7 +56,8 @@ describe('BackendProcess', () => {
         onInstallingUpdate: () => {
           installingCount += 1
         }
-      }
+      },
+      STRINGS.zh
     )
 
     backend.start()
@@ -93,7 +95,8 @@ describe('BackendProcess', () => {
       {
         onEvent: (_seq, ev) => events.push(ev),
         onInstallingUpdate: () => {}
-      }
+      },
+      STRINGS.zh
     )
 
     backend.start()
@@ -123,7 +126,8 @@ describe('BackendProcess', () => {
         onInstallingUpdate: () => {
           installingTriggered = true
         }
-      }
+      },
+      STRINGS.zh
     )
 
     backend.start()

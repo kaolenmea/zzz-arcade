@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from zzz_arcade.core.runtime import Stop
+from zzz_arcade.i18n import tr
 
 from .card import REFRESH_BOX, REFRESH_COST_BOX, Card, read_card
 from .field import GATE, REFRESH, STANDS, field_of, fighting, rug_corner
@@ -150,7 +151,7 @@ def _signed(name: str, text: str) -> int:
         return int(capped[1])
     found = re.search(r"-?\d+", text)
     if not found:
-        raise Stop(f"属性面板上的{name}读不出来：{text!r}")
+        raise Stop(tr("属性面板上的{name}读不出来：{text!r}", name=tr(name), text=text))
     return int(found.group())
 
 
@@ -175,7 +176,7 @@ class Shop:
                 self.kind = kind
                 return
             self.g.wait(0.15)
-        raise Stop("看不出面前是商店还是祭坛")
+        raise Stop(tr("看不出面前是商店还是祭坛"))
 
     def gold(self) -> int:
         return self._count(GOLD_BOX, "金币")
@@ -192,7 +193,7 @@ class Shop:
                 return now
             last = now
             self.g.wait(0.12)
-        raise Stop(f"左上角的{name}数量读不出来")
+        raise Stop(tr("左上角的{name}数量读不出来", name=tr(name)))
 
     def life(self) -> int:
         """生命上限。血条上是「27/27」，斜杠常被认成数字，这时按前后位数相同来拆。
@@ -203,7 +204,7 @@ class Shop:
         half = len(text) // 2
         found = re.fullmatch(r"(\d+)/(\d+)", text) or re.fullmatch(rf"(\d{{{half}}}).(\d{{{half}}})", text)
         if not found or int(found[1]) > int(found[2]):
-            raise Stop(f"生命无法读取：{text!r}")
+            raise Stop(tr("生命无法读取：{text!r}", text=text))
         return int(found[2])
 
     def prices(self) -> list[Price | None]:
@@ -222,7 +223,7 @@ class Shop:
                 return now
             last = now
             self.g.wait(0.2)
-        raise Stop("价格牌一直看不清")
+        raise Stop(tr("价格牌一直看不清"))
 
     def inspect(self, stand: int) -> Card:
         """走到摊位旁读卡片。"""
@@ -232,7 +233,7 @@ class Shop:
             card = read_card(self.g.frame(), self.r)
             if card is not None:
                 return card
-        raise Stop(f"走到第 {stand + 1} 个摊位却没有弹出商品卡")
+        raise Stop(tr("走到第 {n} 个摊位却没有弹出商品卡", n=stand + 1))
 
     def buy(self, stand: int, body: float) -> None:
         """走到摊位旁买下，body 是成交后的体型倍数。成交后价格牌上的图标会消失。"""
@@ -241,7 +242,7 @@ class Shop:
         self.floor.body = body
         self.g.wait(0.3)
         if self.prices()[stand] is not None:
-            raise Stop(f"按了购买，第 {stand + 1} 个摊位的东西还在")
+            raise Stop(tr("按了购买，第 {n} 个摊位的东西还在", n=stand + 1))
 
     def refresh_cost(self) -> int:
         """走到刷新牌旁，从卡片上读刷新价。"""
@@ -253,7 +254,7 @@ class Shop:
             cost = self.r.number(img, REFRESH_COST_BOX)
             if self.r.line(img, REFRESH_BOX) == "刷新" and cost is not None:
                 return cost
-        raise Stop("没有读到刷新价")
+        raise Stop(tr("没有读到刷新价"))
 
     def refresh(self) -> None:
         """站在刷新牌旁按 J 换一批货。"""
@@ -274,4 +275,4 @@ class Shop:
                 self.g.wait(0.4)
                 return True
             self.g.wait(0.05)
-        raise Stop("走进圈里以后既没有开战，也没有换成商店")
+        raise Stop(tr("走进圈里以后既没有开战，也没有换成商店"))

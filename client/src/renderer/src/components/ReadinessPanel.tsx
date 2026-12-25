@@ -1,38 +1,29 @@
 import type { ReactElement } from 'react'
-import type { ChecksEvent, OcrCheckState, ReadyCheckState } from '@shared/protocol'
+import type { CheckItem, ChecksEvent, OcrCheckState } from '@shared/protocol'
+import { strings } from '@renderer/language'
 import { CheckCircleIcon, ErrorCircleIcon, SpinnerIcon } from './Icons'
+
+const CHECK_KEYS = ['admin', 'ocr', 'window'] as const
 
 interface ReadinessPanelProps {
   checks: ChecksEvent | null
 }
 
-function StatusIcon({ state }: { state: ReadyCheckState | OcrCheckState }): ReactElement {
+function StatusIcon({ state }: { state: OcrCheckState }): ReactElement {
   if (state === 'ok') return <CheckCircleIcon />
   if (state === 'loading') return <SpinnerIcon size={16} />
   return <ErrorCircleIcon />
 }
 
 export function ReadinessPanel({ checks }: ReadinessPanelProps): ReactElement {
-  const rows: Array<{
-    key: string
-    label: string
-    state: ReadyCheckState | OcrCheckState
-    text: string
-  }> = checks
-    ? [
-        { key: 'admin', label: '管理员权限', state: checks.admin.state, text: checks.admin.text },
-        { key: 'ocr', label: 'OCR 模型', state: checks.ocr.state, text: checks.ocr.text },
-        { key: 'window', label: '游戏窗口', state: checks.window.state, text: checks.window.text }
-      ]
-    : [
-        { key: 'admin', label: '管理员权限', state: 'loading', text: '检查中…' },
-        { key: 'ocr', label: 'OCR 模型', state: 'loading', text: '检查中…' },
-        { key: 'window', label: '游戏窗口', state: 'loading', text: '检查中…' }
-      ]
+  const rows = CHECK_KEYS.map((key) => {
+    const item: CheckItem<OcrCheckState> = checks?.[key] ?? { state: 'loading', text: strings.checking }
+    return { key, label: strings.checks[key].label, state: item.state, text: item.text }
+  })
 
   return (
-    <aside className="card readiness-card" aria-label="准备情况" data-testid="readiness-panel">
-      <h2 className="readiness-title">准备情况</h2>
+    <aside className="card readiness-card" aria-label={strings.readiness} data-testid="readiness-panel">
+      <h2 className="readiness-title">{strings.readiness}</h2>
       <ul className="readiness-list">
         {rows.map((row) => (
           <li key={row.key} className={`readiness-row is-${row.state}`} data-testid={`check-${row.key}`}>

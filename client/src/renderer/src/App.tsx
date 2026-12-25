@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useReducer, useState, type ReactElement } from 'react'
 import type { RendererCommand } from '@shared/protocol'
+import type { Language } from '@shared/strings'
+import { strings } from './language'
 import {
   appReducer,
   getSelectedGame,
@@ -17,6 +19,7 @@ import { CrashView } from './components/CrashView'
 export function App(): ReactElement {
   const [state, dispatch] = useReducer(appReducer, initialAppState)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [switchingTo, setSwitchingTo] = useState<Language | null>(null)
 
   useEffect(() => {
     const unsubscribe = window.arcade.onEvent((event) => {
@@ -50,6 +53,15 @@ export function App(): ReactElement {
     })
   }, [])
 
+  const handleSetLanguage = useCallback((language: Language) => {
+    setActionError(null)
+    setSwitchingTo(language)
+    void window.arcade.setLanguage(language).catch((err: unknown) => {
+      setSwitchingTo(null)
+      setActionError(err instanceof Error ? err.message : String(err))
+    })
+  }, [])
+
   const busy = isBusyState(state.run)
   const selectedGame = getSelectedGame(state)
   const selectedRounds = getSelectedRounds(state)
@@ -78,6 +90,8 @@ export function App(): ReactElement {
         update={state.update}
         onSelectGame={(gameId) => dispatch({ type: 'select_game', gameId })}
         onCheckUpdate={() => sendCommand({ type: 'check_update' })}
+        switchingTo={switchingTo}
+        onSetLanguage={handleSetLanguage}
       />
 
       {!state.crashed && (
@@ -96,7 +110,7 @@ export function App(): ReactElement {
             className="inline-link-btn"
             onClick={() => setActionError(null)}
           >
-            关闭
+            {strings.close}
           </button>
         </div>
       )}

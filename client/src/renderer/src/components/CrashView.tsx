@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { BackendCrash } from '@shared/protocol'
+import { strings } from '@renderer/language'
 import { AlertTriangleIcon, FolderIcon } from './Icons'
 
 interface CrashViewProps {
@@ -43,28 +44,27 @@ export function CrashView({
             <AlertTriangleIcon />
           </span>
           <div className="crash-head-copy">
-            <h1 className="crash-title">后台进程意外退出</h1>
+            <h1 className="crash-title">{strings.crashTitle}</h1>
             <p className="crash-meta tabular-nums" data-testid="crash-exit-code">
-              退出码：{crash.exitCode !== null ? crash.exitCode : '未知'}
-              {crash.signal ? `（信号 ${crash.signal}）` : ''}
+              {strings.exitCode(crash.exitCode, crash.signal)}
             </p>
           </div>
         </div>
 
         <div className="crash-output">
           <div className="crash-output-bar">
-            <span className="crash-output-label">错误输出</span>
+            <span className="crash-output-label">{strings.errorOutput}</span>
             <button
               type="button"
               className="btn btn-ghost-sm crash-copy-btn"
               disabled={!stderrText}
               onClick={handleCopy}
             >
-              {copied ? '已复制' : '复制输出'}
+              {copied ? strings.copied : strings.copyOutput}
             </button>
           </div>
           <pre className="crash-stderr" data-testid="crash-stderr">
-            {stderrText || '（无错误输出）'}
+            {stderrText || strings.noErrorOutput}
           </pre>
         </div>
 
@@ -75,7 +75,7 @@ export function CrashView({
             data-testid="relaunch-btn"
             onClick={onRelaunch}
           >
-            重新启动
+            {strings.relaunch}
           </button>
           <button
             type="button"
@@ -85,7 +85,7 @@ export function CrashView({
             onClick={onOpenLogDir}
           >
             <FolderIcon />
-            <span>打开日志目录</span>
+            <span>{strings.openLogDir}</span>
           </button>
         </div>
       </div>

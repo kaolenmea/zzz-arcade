@@ -17,6 +17,7 @@ from typing import NamedTuple
 from unicodedata import normalize
 
 from zzz_arcade.core.runtime import Stop
+from zzz_arcade.i18n import tr
 
 from .builds import ABSORBED, ALTAR_MATES, BONDS, BUILDS, FUSIONS, ITEMS, MATES, MERGES, PROWESS, SEEN, SPELLINGS, UPGRADED, Build, Mate
 from .card import Card
@@ -249,7 +250,7 @@ def _upgraded(card: Card) -> bool:
     numbers, low, high = (re.findall(r"\d+", normalize("NFKC", text)) for text in (card.text, MATES[name].effect, UPGRADED[name].effect))
     if low != high and numbers in (low, high):
         return numbers == high
-    raise Stop(f"旅伴{name}的攻击力无法确定等级：{card.power}")
+    raise Stop(tr("旅伴{name}的攻击力无法确定等级：{power}", name=name, power=card.power))
 
 
 def _wording(card: Card) -> str:
@@ -1572,8 +1573,8 @@ def shop_around(shop: Shop, purse: Purse, *, log: Callable[[str], None]) -> None
         purse.gold, purse.eggs, purse.life = shop.gold(), shop.eggs(), shop.life()
 
     count()
-    log(f"第 {purse.wave} 波后的{shop.kind}：生命 {purse.life} 金币 {purse.gold} 蛋 {purse.eggs}")
-    log(f"  {purse.plan.hero} · {purse.build.style}")
+    log(tr("第 {wave} 波后的{kind}：生命 {life} 金币 {gold} 蛋 {eggs}", wave=purse.wave, kind=tr(shop.kind), life=purse.life, gold=purse.gold, eggs=purse.eggs))
+    log(tr("  {hero} · {style}", hero=purse.plan.hero, style=tr(purse.build.style)))
     rolls, buys, posted = LIMIT, LIMIT, 0
     while True:
         cards: dict[int, Card] = {}
@@ -1585,7 +1586,7 @@ def shop_around(shop: Shop, purse: Purse, *, log: Callable[[str], None]) -> None
                 if price is not None and price.affordable:
                     if stand not in cards:
                         cards[stand] = shop.inspect(stand)
-                        log(f"  {price.amount}{price.currency} {cards[stand].name} 值{value(cards[stand], purse):.0f}")
+                        log(tr("  {amount}{currency} {name} 值{value:.0f}", amount=price.amount, currency=tr(price.currency), name=cards[stand].name, value=value(cards[stand], purse)))
                     offers.append(Offer(stand, price, cards[stand]))
             fee = shop.refresh_cost()
             posted = fee or posted
@@ -1597,13 +1598,13 @@ def shop_around(shop: Shop, purse: Purse, *, log: Callable[[str], None]) -> None
                 purse.take(offer.card, offer.price)
                 shop.buy(offer.stand, purse.body)
                 buys -= 1
-                log(f"  买下 {offer.card.name}")
+                log(tr("  买下 {name}", name=offer.card.name))
             # 钱、生命和折扣都变了，刚才买不起的可能买得起了
             count()
         if outlook.profit <= 0:
-            log(f"  刷新要 {fee}，剩 {purse.gold:.0f} 金币，不刷了")
+            log(tr("  刷新要 {fee}，剩 {gold:.0f} 金币，不刷了", fee=fee, gold=purse.gold))
             return
-        log(f"  刷新要 {fee}，再刷一批约赚 {outlook.profit * purse.inflation:.0f}")
+        log(tr("  刷新要 {fee}，再刷一批约赚 {profit:.0f}", fee=fee, profit=outlook.profit * purse.inflation))
         shop.refresh()
         purse.roll(posted, shop.kind)
         count()

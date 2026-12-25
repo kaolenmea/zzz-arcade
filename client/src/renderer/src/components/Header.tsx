@@ -1,5 +1,7 @@
 import type { ReactElement } from 'react'
 import type { GameInfo, UpdateEvent } from '@shared/protocol'
+import { LANGUAGES, LANGUAGE_NAMES, type Language } from '@shared/strings'
+import { language, strings } from '@renderer/language'
 import { BrandMark, SpinnerIcon } from './Icons'
 
 interface HeaderProps {
@@ -9,8 +11,10 @@ interface HeaderProps {
   busy: boolean
   crashed: boolean
   update: UpdateEvent | null
+  switchingTo: Language | null
   onSelectGame: (gameId: string) => void
   onCheckUpdate: () => void
+  onSetLanguage: (language: Language) => void
 }
 
 export function Header({
@@ -20,18 +24,23 @@ export function Header({
   busy,
   crashed,
   update,
+  switchingTo,
   onSelectGame,
-  onCheckUpdate
+  onCheckUpdate,
+  onSetLanguage
 }: HeaderProps): ReactElement {
   const showSelector = games.length > 1
   const canCheckUpdate = !busy && !crashed
+  // 切换语言要重启后台，不能打断游戏或更新
+  const canSetLanguage =
+    !busy && !switchingTo && update?.state !== 'downloading' && update?.state !== 'installing'
 
   return (
     <header className="app-header">
       <div className="header-left">
         <div className="brand">
           <BrandMark />
-          <span className="brand-name">绝区零电玩店</span>
+          <span className="brand-name">{strings.appName}</span>
         </div>
 
         {selectedGame && (
@@ -39,7 +48,7 @@ export function Header({
             <span className="header-divider" aria-hidden="true" />
             {showSelector ? (
               <div className="game-selector-group">
-                <div className="segmented" role="tablist" aria-label="选择游戏">
+                <div className="segmented" role="tablist" aria-label={strings.selectGame}>
                   {games.map((game) => {
                     const active = game.id === selectedGame.id
                     return (
@@ -75,7 +84,7 @@ export function Header({
         {update && update.state === 'checking' && (
           <span className="update-status is-checking">
             <SpinnerIcon size={14} />
-            <span>检查更新中</span>
+            <span>{strings.checkingUpdate}</span>
           </span>
         )}
 
@@ -84,29 +93,29 @@ export function Header({
             type="button"
             className="update-latest-btn"
             disabled={!canCheckUpdate}
-            title="点击重新检查更新"
+            title={strings.recheckUpdate}
             onClick={onCheckUpdate}
           >
-            已是最新
+            {strings.upToDate}
           </button>
         )}
 
         {update && update.state === 'available' && (
-          <span className="update-status is-accent">有新版本</span>
+          <span className="update-status is-accent">{strings.hasUpdate}</span>
         )}
 
         {update && update.state === 'downloading' && (
-          <span className="update-status is-accent">下载中</span>
+          <span className="update-status is-accent">{strings.downloading}</span>
         )}
 
         {update && update.state === 'installing' && (
-          <span className="update-status is-accent">准备安装</span>
+          <span className="update-status is-accent">{strings.preparingInstall}</span>
         )}
 
         {update && update.state === 'failed' && (
           <span className="update-failed-group">
-            <span className="update-failed-text" title={update.message || '检查更新失败'}>
-              {update.message || '检查更新失败'}
+            <span className="update-failed-text" title={update.message}>
+              {update.message}
             </span>
             <button
               type="button"
@@ -114,10 +123,26 @@ export function Header({
               disabled={!canCheckUpdate}
               onClick={onCheckUpdate}
             >
-              重试
+              {strings.retry}
             </button>
           </span>
         )}
+
+        <select
+          className="language-select"
+          aria-label={strings.language}
+          title={strings.language}
+          data-testid="language-select"
+          value={switchingTo ?? language}
+          disabled={!canSetLanguage}
+          onChange={(event) => onSetLanguage(event.target.value as Language)}
+        >
+          {LANGUAGES.map((item) => (
+            <option key={item} value={item}>
+              {LANGUAGE_NAMES[item]}
+            </option>
+          ))}
+        </select>
       </div>
     </header>
   )

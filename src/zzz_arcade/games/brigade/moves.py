@@ -5,6 +5,7 @@ from __future__ import annotations
 from time import monotonic
 
 from zzz_arcade.core.runtime import Stop
+from zzz_arcade.i18n import tr
 
 from .field import FIELD, GATE, Point, card_open, player, rug_corner
 from .steering import BODY
@@ -69,7 +70,7 @@ class Floor:
                 self.corner, self.settled = now, True
                 return
             last = now
-        raise Stop("商店的地毯位置一直在变")
+        raise Stop(tr("商店的地毯位置一直在变"))
 
     def walk(self, offset: tuple[float, float]) -> None:
         """走到相对地毯右下角的 offset 处。游戏按身体中心算离谁近，体型越大中心离脚底越远，脚就得越往下站。"""
@@ -109,4 +110,4 @@ class Floor:
                 keys.steer(want)
         finally:
             keys.stop()
-        raise Stop(f"商店里走不到 {offset}")
+        raise Stop(tr("商店里走不到 {offset}", offset=offset))

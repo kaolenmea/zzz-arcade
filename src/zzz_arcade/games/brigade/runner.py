@@ -11,6 +11,7 @@ import cv2
 
 from zzz_arcade.core.arcade import arcade_screen, expect_screen, open_achievements, open_start_page
 from zzz_arcade.core.runtime import RunContext, RunState, Stop
+from zzz_arcade.i18n import tr
 
 from .field import FIELD, field_of, fighting
 from .goals import ALL, COLUMNS, HEROES, TITLE, WAVES, Plan, scan, schedule
@@ -74,7 +75,7 @@ def pick_hero(g, r, hero: str) -> bool:
             # 刚用鼠标点进来时，第一次按键会被游戏吞掉
             continue
         if name not in HEROES:
-            raise Stop(f"选角页认不出主角名 {name!r}")
+            raise Stop(tr("选角页认不出主角名 {name!r}", name=name))
         row, col = divmod(HEROES.index(name), COLUMNS)
         goal_row, goal_col = divmod(HEROES.index(hero), COLUMNS)
         for key, steps in (("s", goal_row - row), ("w", row - goal_row), ("d", goal_col - col), ("a", col - goal_col)):
@@ -82,7 +83,7 @@ def pick_hero(g, r, hero: str) -> bool:
                 g.key(key, 0.05)
                 g.wait(0.18)
         g.wait(0.2)
-    raise Stop(f"选不到主角 {hero}")
+    raise Stop(tr("选不到主角 {hero}", hero=hero))
 
 
 def chosen_difficulty(img) -> int:
@@ -90,7 +91,7 @@ def chosen_difficulty(img) -> int:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     frames = [int((cv2.inRange(hsv[y - 58:y - 42, 700:1220], (75, 60, 200), (95, 255, 255)) > 0).sum()) for y in DIFFICULTY_ROWS]
     if max(frames) < 500:
-        raise Stop("难度页看不出选中了哪一行")
+        raise Stop(tr("难度页看不出选中了哪一行"))
     return frames.index(max(frames)) + 1
 
 
@@ -105,7 +106,7 @@ def pick_difficulty(g, r, difficulty: int) -> None:
             return
         g.key("s" if now < difficulty else "w", 0.05)
         g.wait(0.3)
-    raise Stop(f"选不到难度 {difficulty}")
+    raise Stop(tr("选不到难度 {difficulty}", difficulty=difficulty))
 
 
 def wave_number(g, r) -> int:
@@ -115,7 +116,7 @@ def wave_number(g, r) -> int:
         if found := re.search(r"\d+", text):
             return int(found.group())
         g.wait(0.1)
-    raise Stop(f"波次无法读取：{text!r}")
+    raise Stop(tr("波次无法读取：{text!r}", text=text))
 
 
 def result(img, r) -> tuple[bool, int]:
@@ -124,10 +125,10 @@ def result(img, r) -> tuple[bool, int]:
     # 数字右边的奖章会认成标点
     score = re.search(r"成绩\D?(\d+)", text)
     if not score:
-        raise Stop(f"结算页本次成绩无法读取：{text!r}")
+        raise Stop(tr("结算页本次成绩无法读取 {text!r}", text=text))
     outcome = re.search("VICT|DEFE", title.upper())
     if not outcome:
-        raise Stop(f"结算页的胜负无法读取：{title!r}")
+        raise Stop(tr("结算页的胜负无法读取：{title!r}", title=title))
     return outcome[0] == "VICT", int(score[1])
 
 
@@ -143,7 +144,7 @@ def after_wave(g, r, *, endless: bool) -> str:
             return "战斗"
         g.wait(0.05)
     if endless:
-        raise Stop("无尽波次没有接着开打")
+        raise Stop(tr("无尽波次没有接着开打"))
     return "商店"
 
 
@@ -161,7 +162,7 @@ def confirm_exit(g, r) -> str:
         state = expect(g, r, "退出", "开始", "电玩店")
         if state != "退出":
             return state
-    raise Stop("退出确认框点了五次都没反应")
+    raise Stop(tr("退出确认框点了五次都没反应"))
 
 
 def press_start(g, r) -> str:
@@ -216,7 +217,7 @@ def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] |
                 )
                 if fled:
                     retries += 1
-                    log(f"第 {purse.wave + 1} 波快倒下了，读档重来（第 {retries} 次）")
+                    log(tr("第 {wave} 波快倒下了，读档重来（第 {retries} 次）", wave=purse.wave + 1, retries=retries))
                     then = rewind(g, r)
                     continue
                 retries = 0
@@ -227,7 +228,7 @@ def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] |
                 expect(g, r, "结算", timeout=10)
                 return result(g.frame(), r)
             if then in ("开始", "选角"):
-                log("没来得及退出就倒下了")
+                log(tr("没来得及退出就倒下了"))
                 return None
         purse.fought(wave_number(g, r))
         shop = Shop(g, r, purse.body)
@@ -241,12 +242,12 @@ def climb(g, r, plan: Plan, *, log: Callable[[str], None]) -> tuple[bool, int] |
             if shop.kind == "商店":
                 stats = read_stats(g, r)
                 purse.read(stats)
-                log(f"属性 {stats}")
+                log(tr("属性 {stats}", stats={tr(name): amount for name, amount in stats.items()}))
                 if purse.finished:
-                    log("要追的都凑齐了，提前收工")
+                    log(tr("要追的都凑齐了，提前收工"))
                     return None
                 if purse.hopeless:
-                    log("胜算太低，重开")
+                    log(tr("胜算太低，重开"))
                     return None
             if not shop.leave():
                 break
@@ -295,34 +296,36 @@ def play(g, r, limit: int, ctx: RunContext) -> set[str]:
 
     def on_progress(count: int, _earned: list[str]) -> None:
         progress[0] = count
-        ctx.set_status(RunState.RUNNING, f"已核对成就 {count}/{total}")
-        ctx.set_progress("成就", count, total)
+        ctx.set_status(RunState.RUNNING, tr("已核对成就 {count}/{total}", count=count, total=total))
+        ctx.set_progress(tr("成就"), count, total)
 
     attempts: Counter[Plan] = Counter()
     locked: set[str] = set()
     pending = inspect_goals(g, r, log=ctx.log, on_progress=on_progress)
     played = 0
     while played < limit and (plan := schedule(pending, attempts, locked)) is not None:
-        label = f"{plan.hero} · 难度 {plan.difficulty} · {'、'.join(plan.focus)}"
-        ctx.set_status(RunState.RUNNING, f"第 {played + 1} 局 · {label}")
-        ctx.set_progress("局数", played + 1, limit)
-        ctx.log(f"第 {played + 1} 局  {label}")
+        label = tr("{hero} · 难度 {difficulty} · {focus}", hero=plan.hero, difficulty=plan.difficulty, focus=tr("、").join(plan.focus))
+        ctx.set_status(RunState.RUNNING, tr("第 {n} 局 · {label}", n=played + 1, label=label))
+        ctx.set_progress(tr("局数"), played + 1, limit)
+        ctx.log(tr("第 {n} 局  {label}", n=played + 1, label=label))
         if start(g, r, plan):
             outcome = climb(g, r, plan, log=ctx.log)
             played += 1
             if outcome is not None:
                 won, score = outcome
-                ctx.log(f"第 {played} 局结算  {'通关' if won else '阵亡'}  本次成绩={score}")
+                ctx.log(tr("第 {n} 局结算  {outcome}  本次成绩={score}", n=played, outcome=tr("通关") if won else tr("阵亡"), score=score))
             attempts[plan] += 1
         else:
-            how = "，要先在《噬魂犬3》里跑到 1000 米" if plan.hero == "咬咬" else ""
-            ctx.log(f"{plan.hero}还没解锁{how}，本次运行不再选")
+            if plan.hero == "咬咬":
+                ctx.log(tr("{hero}还没解锁，要先在《噬魂犬3》里跑到 1000 米，本次运行不再选", hero=plan.hero))
+            else:
+                ctx.log(tr("{hero}还没解锁，本次运行不再选", hero=plan.hero))
             locked.add(plan.hero)
         pending = inspect_goals(g, r, pending, log=ctx.log, on_progress=on_progress)
     if not pending:
-        ctx.log(f"已复核 {total}/{total}。")
-        ctx.set_status(RunState.DONE, f"已复核 {total}/{total} 全部完成")
+        ctx.log(tr("已复核 {total}/{total}。", total=total))
+        ctx.set_status(RunState.DONE, tr("已复核 {total}/{total} 全部完成", total=total))
     else:
-        ctx.log(f"剩余 {'、'.join(sorted(pending))}")
-        ctx.set_status(RunState.DONE, f"本次结束 · 成就 {progress[0]}/{total}")
+        ctx.log(tr("剩余 {names}", names=tr("、").join(sorted(pending))))
+        ctx.set_status(RunState.DONE, tr("本次结束 · 成就 {count}/{total}", count=progress[0], total=total))
     return pending

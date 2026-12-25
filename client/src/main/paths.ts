@@ -1,4 +1,5 @@
 import path from 'node:path'
+import type { Language } from '@shared/strings'
 
 export interface BackendLaunchSpec {
   command: string
@@ -12,13 +13,14 @@ export interface ResolveBackendOptions {
   resourcesPath: string
   appPath: string
   pid: number
+  language: Language
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
 }
 
 export function resolveBackendLaunchSpec(options: ResolveBackendOptions): BackendLaunchSpec {
-  const { isPackaged, resourcesPath, appPath, pid, platform, env } = options
-  const pidArgs = ['--client-pid', String(pid)]
+  const { isPackaged, resourcesPath, appPath, pid, language, platform, env } = options
+  const clientArgs = ['--client-pid', String(pid), '--language', language]
 
   const override = env.ZZZ_ARCADE_BACKEND
   if (override !== undefined && override.length > 0) {
@@ -40,7 +42,7 @@ export function resolveBackendLaunchSpec(options: ResolveBackendOptions): Backen
     const [command, ...rest] = parsed as string[]
     return {
       command,
-      args: [...rest, ...pidArgs],
+      args: [...rest, ...clientArgs],
       env: { ...env }
     }
   }
@@ -49,7 +51,7 @@ export function resolveBackendLaunchSpec(options: ResolveBackendOptions): Backen
     const command = path.join(resourcesPath, 'backend', 'zzz-arcade-backend.exe')
     return {
       command,
-      args: pidArgs,
+      args: clientArgs,
       env: { ...env }
     }
   }
@@ -64,7 +66,7 @@ export function resolveBackendLaunchSpec(options: ResolveBackendOptions): Backen
 
   return {
     command: python,
-    args: ['-m', 'zzz_arcade.backend', ...pidArgs],
+    args: ['-m', 'zzz_arcade.backend', ...clientArgs],
     cwd: repoRoot,
     env: {
       ...env,

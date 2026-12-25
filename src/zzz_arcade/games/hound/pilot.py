@@ -13,6 +13,7 @@ import numpy as np
 from zzz_arcade.core.capture import Game
 from zzz_arcade.core.ocr import Reader
 from zzz_arcade.core.runtime import Stop
+from zzz_arcade.i18n import tr
 
 from . import planner
 from .planner import ABOVE, Grid
@@ -504,7 +505,7 @@ def play(g: Game, r: Reader, ended: Callable[[object], bool], goals: Collection[
                     fresh = pending.result()
                     if fresh.lives < status.lives:
                         out.deaths += 1
-                        log(f"丢了一条命：{fresh}")
+                        log(tr("丢了一条命：{status}", status=fresh))
                     status = out.status = fresh
                     pending = None
                 scene = read(img[FIELD[1]:FIELD[3], FIELD[0]:FIELD[2]])
@@ -519,7 +520,7 @@ def play(g: Game, r: Reader, ended: Callable[[object], bool], goals: Collection[
                         out.seconds = now - began
                         return out
                     if now - seen > 12:
-                        raise Stop("对局中看不到场地")
+                        raise Stop(tr("对局中看不到场地"))
                     continue
                 seen = now
                 # 过场时状态栏还没画好，会读错
@@ -535,7 +536,7 @@ def play(g: Game, r: Reader, ended: Callable[[object], bool], goals: Collection[
                     gilded = now
                 tint = tint + 1 if tinted else 0
                 if tint >= 4 and now - gilded < 3 and now > immune:
-                    log("吃到桂冠，进入无敌")
+                    log(tr("吃到桂冠，进入无敌"))
                     immune = now + _CHARM
                 if spot is None:
                     x += going * 0.02 * _WALK

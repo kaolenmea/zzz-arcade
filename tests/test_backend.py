@@ -246,14 +246,14 @@ class BackendTests(unittest.TestCase):
             self.assertIn("模型损坏", stopped["summary"])
 
     def test_check_update_again_after_latest_then_failure(self):
-        checker = Mock(side_effect=[None, updates.UpdateError("GitHub CLI 未登录")])
+        checker = Mock(side_effect=[None, updates.UpdateError("连接 GitHub 失败")])
         with self.session(update_checker=checker) as client:
             client.wait("update", state="checking", version=None, canInstall=False)
             client.wait("update", state="latest", version=None, canInstall=False)
             client.send("check_update")
             client.wait("update", state="checking")
             log = client.wait("log", level="error")
-            self.assertIn("GitHub CLI 未登录", log["message"])
+            self.assertIn("连接 GitHub 失败", log["message"])
             client.wait("update", state="failed", version=None, canInstall=False)
             self.assertEqual(checker.call_count, 2)
 

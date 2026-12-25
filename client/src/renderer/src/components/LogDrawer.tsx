@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import type { LogEvent } from '@shared/protocol'
+import { strings } from '@renderer/language'
 import { ChevronIcon, FolderIcon } from './Icons'
 
 interface LogDrawerProps {
@@ -39,7 +40,7 @@ export function LogDrawer({ logs, canOpenLogDir, onOpenLogDir }: LogDrawerProps)
   return (
     <section
       className={`log-drawer${expanded ? ' is-expanded' : ''}`}
-      aria-label="运行记录"
+      aria-label={strings.logs}
       data-testid="log-drawer"
     >
       <div className="log-drawer-header">
@@ -51,9 +52,9 @@ export function LogDrawer({ logs, canOpenLogDir, onOpenLogDir }: LogDrawerProps)
           onClick={() => setExpanded((prev) => !prev)}
         >
           <ChevronIcon expanded={expanded} />
-          <span className="log-drawer-title">运行记录</span>
+          <span className="log-drawer-title">{strings.logs}</span>
           {expanded ? (
-            <span className="log-count tabular-nums">{logs.length} 条</span>
+            <span className="log-count tabular-nums">{strings.logCount(logs.length)}</span>
           ) : (
             <span
               className={`log-preview${latest ? ` is-${latest.level}` : ' is-empty'}`}
@@ -65,7 +66,7 @@ export function LogDrawer({ logs, canOpenLogDir, onOpenLogDir }: LogDrawerProps)
                   <span className="log-preview-msg">{latest.message}</span>
                 </>
               ) : (
-                '暂无记录'
+                strings.noLogPreview
               )}
             </span>
           )}
@@ -79,7 +80,7 @@ export function LogDrawer({ logs, canOpenLogDir, onOpenLogDir }: LogDrawerProps)
           onClick={onOpenLogDir}
         >
           <FolderIcon />
-          <span>打开日志目录</span>
+          <span>{strings.openLogDir}</span>
         </button>
       </div>
 
@@ -93,7 +94,7 @@ export function LogDrawer({ logs, canOpenLogDir, onOpenLogDir }: LogDrawerProps)
           onScroll={handleScroll}
         >
           {logs.length === 0 ? (
-            <div className="log-empty">暂无运行记录</div>
+            <div className="log-empty">{strings.noLogs}</div>
           ) : (
             logs.map((entry, index) => (
               <div key={`${index}-${entry.time}`} className={`log-row is-${entry.level}`}>

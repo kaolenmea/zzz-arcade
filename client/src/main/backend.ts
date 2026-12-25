@@ -9,6 +9,7 @@ import {
   type RendererCommand,
   type StreamEvent
 } from '@shared/protocol'
+import type { Strings } from '@shared/strings'
 import { parseBackendEvent, validateClientCommand } from '@shared/validation'
 import type { BackendLaunchSpec } from './paths'
 
@@ -44,7 +45,8 @@ export class BackendProcess {
 
   constructor(
     private readonly spec: BackendLaunchSpec,
-    private readonly callbacks: BackendCallbacks
+    private readonly callbacks: BackendCallbacks,
+    private readonly strings: Strings
   ) {}
 
   start(): void {
@@ -68,7 +70,7 @@ export class BackendProcess {
     })
 
     child.on('error', (err) => {
-      this.pushStderrLine(`启动后台进程失败：${err.message}`)
+      this.pushStderrLine(this.strings.backendStartFailed(err.message))
       this.handleTermination(null, null)
     })
 
@@ -163,7 +165,7 @@ export class BackendProcess {
 
   private writeCommand(command: ClientCommand): void {
     if (this.exited || !this.child || !this.child.stdin.writable) {
-      throw new Error('后台进程不可用，无法发送命令')
+      throw new Error(this.strings.backendUnavailable)
     }
     this.child.stdin.write(`${JSON.stringify(command)}\n`)
   }

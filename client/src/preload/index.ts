@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ArcadeBridge, BackendSnapshot, RendererCommand, StreamEvent } from '@shared/protocol'
+import type { Language } from '@shared/strings'
 
 interface SequencedSnapshot {
   seq: number
@@ -67,7 +68,9 @@ const api: ArcadeBridge = {
   },
   send: (command: RendererCommand): Promise<void> => ipcRenderer.invoke('arcade:send', command),
   openLogDir: (): Promise<void> => ipcRenderer.invoke('arcade:open-log-dir'),
-  relaunch: (): Promise<void> => ipcRenderer.invoke('arcade:relaunch')
+  relaunch: (): Promise<void> => ipcRenderer.invoke('arcade:relaunch'),
+  setLanguage: (language: Language): Promise<void> =>
+    ipcRenderer.invoke('arcade:set-language', language)
 }
 
 contextBridge.exposeInMainWorld('arcade', api)

@@ -12,6 +12,7 @@ import numpy as np
 from zzz_arcade.core.capture import Game, wait_for_start_hotkey
 from zzz_arcade.core.runtime import RunContext, RunState, Stop
 from zzz_arcade.core.win32_input import enable_high_res_timer, is_admin, set_dpi_aware
+from zzz_arcade.i18n import tr
 
 TITLE_CART_BOX = (1384, 560, 1480, 598)
 ACH_BUTTON_BOX = (1090, 1005, 1160, 1050)
@@ -57,7 +58,8 @@ def expect_frame(
         if state in allowed:
             return state, img
         g.wait(0.18)
-    raise Stop(f"未识别到预期界面 {allowed}，当前识别为 {state}")
+    names = "/".join(tr(name) for name in allowed)
+    raise Stop(tr("未识别到预期界面 {allowed}，当前识别为 {state}", allowed=names, state=tr(state or "无")))
 
 
 def expect_screen(
@@ -106,12 +108,12 @@ def achievement_rows(img, r) -> Iterator[tuple[int, str, str]]:
 def achievement_counter(img, r, title: str, total: int = 30) -> int:
     """校验当前成就页标题并返回已领取成就数。"""
     if r.line(img, TITLE_ACH_BOX) != title:
-        raise Stop(f"没有识别到 {title} 成就页")
+        raise Stop(tr("没有识别到 {title} 成就页", title=title))
     text = r.line(img, ACH_PROGRESS_BOX)
     # 成就页分母固定，斜杠偶尔会被 OCR 误读成 1/l/I/|（如 '27/30' 读成 '27130'）
     matched = re.fullmatch(rf"(\d{{1,2}})[/1lI|]{total}", text)
     if not matched or int(matched.group(1)) > total:
-        raise Stop(f"成就进度无法读取 {text!r}")
+        raise Stop(tr("成就进度无法读取 {text!r}", text=text))
     return int(matched.group(1))
 
 
@@ -142,24 +144,24 @@ def scan_achievements(
     if r.line(img, FIRST_CLAIM_BOX) == "领取":
         earned = {goal_name(name, goals) or name for _, name, value in achievement_rows(img, r) if value == "领取"}
         if r.line(img, CLAIM_ALL_BOX) != "全部领取":
-            raise Stop("成就领取按钮未识别")
+            raise Stop(tr("成就领取按钮未识别"))
         g.click(1700, 1029, 1.45)
         popup = g.frame()
         if r.line(popup, POPUP_TITLE_BOX) != "获得" or r.line(popup, POPUP_OK_BOX) != "确认":
-            raise Stop("未识别到奖励确认框")
+            raise Stop(tr("未识别到奖励确认框"))
         g.click(969, 730, 1.2)
         img = g.frame()
         new_count = achievement_counter(img, r, title, total=total)
         if new_count <= count:
-            raise Stop("领取后进度未增加")
+            raise Stop(tr("领取后进度未增加"))
         count = new_count
     emit = log if log is not None else (lambda msg: print(msg, flush=True))
-    emit(f"已领取 {count}/{total}")
+    emit(tr("已领取 {count}/{total}", count=count, total=total))
     if on_progress is not None:
         on_progress(count, sorted(earned))
     if previous is not None and earned <= previous and len(previous - earned) == total - count:
         if earned:
-            emit("本轮领取 " + "、".join(sorted(earned)))
+            emit(tr("本轮领取 {names}", names=tr("、").join(sorted(earned))))
         return previous - earned
     pending: dict[str, str] = {}
     for _ in range(max_pages):
@@ -176,24 +178,24 @@ def scan_achievements(
         img = g.frame()
         achievement_counter(img, r, title, total=total)
     if len(pending) != total - count:
-        raise Stop(f"识别到 {len(pending)} 条待完成，游戏应有 {total - count} 条。请重新打开成就首页")
+        raise Stop(tr("识别到 {found} 条待完成，游戏应有 {expected} 条。请重新打开成就首页", found=len(pending), expected=total - count))
     return set(pending)
 
 
 def run_arcade_session(ctx: RunContext, game_name: str, entry: Callable[[Game], None]) -> None:
     """校验 Windows 管理员权限、等待 F9 待命并初始化 DXGI 会话后执行游戏主循环。"""
     if sys.platform != "win32":
-        raise Stop("当前为非 Windows 系统，无法执行游戏自动化")
+        raise Stop(tr("当前为非 Windows 系统，无法执行游戏自动化"))
     if not is_admin():
-        raise Stop("需要管理员权限才能向《绝区零》发送原生按键，请右键以管理员身份运行")
+        raise Stop(tr("需要管理员权限才能向《绝区零》发送原生按键，请右键以管理员身份运行"))
 
     set_dpi_aware()
-    ctx.set_status(RunState.ARMED, "等待切入《绝区零》前台后按 F9 开始（F10 取消）")
-    ctx.log(f"已进入待命：请将《绝区零》切到主屏前台并停在 {game_name}页面，按 F9 开始。")
+    ctx.set_status(RunState.ARMED, tr("等待切入《绝区零》前台后按 F9 开始（F10 取消）"))
+    ctx.log(tr("已进入待命：请将《绝区零》切到主屏前台并停在 {game}页面，按 F9 开始。", game=tr(game_name)))
     wait_for_start_hotkey(ctx)
 
-    ctx.set_status(RunState.RUNNING, "正在初始化 DXGI 抓帧与窗口守卫…")
-    ctx.log(f"收到 F9，启动 {game_name}自动化。")
+    ctx.set_status(RunState.RUNNING, tr("正在初始化 DXGI 抓帧与窗口守卫…"))
+    ctx.log(tr("收到 F9，启动 {game}自动化。", game=tr(game_name)))
 
     # PyInstaller 冻结到只读目录时，禁止 comtypes 向包目录写 gen 缓存
     import comtypes.client

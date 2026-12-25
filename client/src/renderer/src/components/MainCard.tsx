@@ -1,5 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type ReactElement } from 'react'
 import type { ChecksEvent, GameInfo, ProgressItem, RunEvent } from '@shared/protocol'
+import { strings } from '@renderer/language'
 import {
   clampRounds,
   getMissingChecks,
@@ -76,7 +77,7 @@ function ResultBanner({
   const variant =
     run.state === 'done' ? 'is-done' : run.state === 'error' ? 'is-error' : 'is-stopped'
   const title =
-    run.state === 'done' ? '已完成' : run.state === 'error' ? '运行出错' : '已停止'
+    run.state === 'done' ? strings.done : run.state === 'error' ? strings.failed : strings.stopped
 
   return (
     <div className={`result-banner ${variant}`} role="status" data-testid="result-banner">
@@ -100,7 +101,7 @@ function ResultBanner({
           onClick={onOpenLogDir}
         >
           <FolderIcon />
-          <span>打开日志目录</span>
+          <span>{strings.openLogDir}</span>
         </button>
       )}
     </div>
@@ -116,35 +117,33 @@ function NotReadySection({
   canOpenLogDir: boolean
   onOpenLogDir: () => void
 }): ReactElement {
-  const reasonNames = missing.map((item) => item.label).join('、')
-
   return (
     <div className="not-ready-section" data-testid="not-ready-view">
-      <h1 className="card-heading tabular-nums">还差 {missing.length} 项准备</h1>
+      <h1 className="card-heading tabular-nums">{strings.missingCount(missing.length)}</h1>
 
       <ul className="missing-list">
-        {missing.map((item) => (
-          <li key={item.key} className="missing-item">
+        {missing.map(({ key, detail }) => (
+          <li key={key} className="missing-item">
             <span className="missing-icon">
               <ErrorCircleIcon />
             </span>
             <div className="missing-copy">
               <div className="missing-title-row">
-                <span className="missing-label">{item.label}</span>
-                {item.key === 'ocr' && (
+                <span className="missing-label">{strings.checks[key].label}</span>
+                {key === 'ocr' && (
                   <button
                     type="button"
                     className="inline-link-btn"
                     disabled={!canOpenLogDir}
                     onClick={onOpenLogDir}
                   >
-                    打开日志目录
+                    {strings.openLogDir}
                   </button>
                 )}
               </div>
-              <p className="missing-solution">{item.solution}</p>
-              {item.detail && !item.detail.includes(item.solution) && (
-                <p className="missing-detail">{item.detail}</p>
+              <p className="missing-solution">{strings.checks[key].solution}</p>
+              {!detail.includes(strings.checks[key].solution) && (
+                <p className="missing-detail">{detail}</p>
               )}
             </div>
           </li>
@@ -159,10 +158,10 @@ function NotReadySection({
           data-testid="start-btn"
         >
           <PlayIcon />
-          <span>开始</span>
+          <span>{strings.start}</span>
         </button>
         <p className="disabled-reason" data-testid="start-disabled-reason">
-          请先完成以上准备（{reasonNames}）
+          {strings.finishFirst(missing.map(({ key }) => strings.checks[key].label))}
         </p>
       </div>
     </div>
@@ -196,7 +195,7 @@ export function MainCard({
       <section className="card main-card is-loading" aria-busy="true">
         <div className="loading-state">
           <SpinnerIcon size={20} />
-          <span>正在连接后台…</span>
+          <span>{strings.connecting}</span>
         </div>
       </section>
     )
@@ -208,12 +207,12 @@ export function MainCard({
         <div className="armed-body">
           <div className="status-pill is-armed">
             <span className="armed-dot" aria-hidden="true" />
-            <span>已待命</span>
+            <span>{strings.armed}</span>
           </div>
-          <h1 className="armed-heading">切到游戏，按 F9 开始</h1>
-          <p className="armed-subtitle">F10 或切走游戏窗口会立即停止</p>
+          <h1 className="armed-heading">{strings.armedHeading}</h1>
+          <p className="armed-subtitle">{strings.armedHint}</p>
           {checks.ocr.state === 'loading' && (
-            <p className="armed-note">OCR 模型正在加载，就绪后即可响应 F9</p>
+            <p className="armed-note">{strings.armedOcrLoading}</p>
           )}
           <div className="armed-actions">
             <button
@@ -222,7 +221,7 @@ export function MainCard({
               data-testid="cancel-btn"
               onClick={onStop}
             >
-              取消
+              {strings.cancel}
             </button>
           </div>
         </div>
@@ -236,7 +235,7 @@ export function MainCard({
         <div className="running-header">
           <div className="status-pill is-running">
             <span className="running-dot" aria-hidden="true" />
-            <span>运行中</span>
+            <span>{strings.running}</span>
           </div>
           <p className="running-summary tabular-nums" data-testid="run-summary">
             {run.summary}
@@ -247,7 +246,7 @@ export function MainCard({
           {progress.length > 0 ? (
             <ProgressBars items={progress} />
           ) : (
-            <p className="progress-placeholder">正在初始化进度…</p>
+            <p className="progress-placeholder">{strings.initializingProgress}</p>
           )}
         </div>
 
@@ -259,7 +258,7 @@ export function MainCard({
             onClick={onStop}
           >
             <StopIcon />
-            <span>停止（F10）</span>
+            <span>{strings.stop}</span>
           </button>
         </div>
       </section>
@@ -291,8 +290,6 @@ export function MainCard({
     onStart(effective)
   }
 
-  const roundsDescription = `最多 ${rounds} 局，全部成就完成会提前结束`
-
   return (
     <section className="card main-card" data-testid="main-card">
       {terminal && (
@@ -301,7 +298,7 @@ export function MainCard({
 
       {terminal && progress.length > 0 && (
         <div className="last-progress-block">
-          <span className="section-caption">上次进度</span>
+          <span className="section-caption">{strings.lastProgress}</span>
           <ProgressBars items={progress} muted />
         </div>
       )}
@@ -314,19 +311,19 @@ export function MainCard({
         />
       ) : (
         <div className="ready-section" data-testid="ready-view">
-          {!terminal && <h1 className="card-heading">准备就绪</h1>}
+          {!terminal && <h1 className="card-heading">{strings.ready}</h1>}
 
           <div className="rounds-panel">
             <div className="rounds-row">
               <label className="rounds-label" htmlFor="rounds-input">
-                局数上限
+                {strings.roundLimit}
               </label>
 
               <div className="stepper">
                 <button
                   type="button"
                   className="stepper-btn"
-                  aria-label="减少局数"
+                  aria-label={strings.fewerRounds}
                   data-testid="rounds-dec"
                   disabled={rounds <= game.minRounds}
                   onClick={() => onStepRounds(-ROUNDS_STEP)}
@@ -338,7 +335,7 @@ export function MainCard({
                   type="text"
                   inputMode="numeric"
                   className="stepper-input tabular-nums"
-                  aria-label="局数上限"
+                  aria-label={strings.roundLimit}
                   data-testid="rounds-input"
                   value={draft}
                   onFocus={() => setEditing(true)}
@@ -349,7 +346,7 @@ export function MainCard({
                 <button
                   type="button"
                   className="stepper-btn"
-                  aria-label="增加局数"
+                  aria-label={strings.moreRounds}
                   data-testid="rounds-inc"
                   disabled={rounds >= game.maxRounds}
                   onClick={() => onStepRounds(ROUNDS_STEP)}
@@ -359,12 +356,12 @@ export function MainCard({
               </div>
 
               <span className="rounds-range tabular-nums">
-                范围 {game.minRounds}–{game.maxRounds}
+                {strings.roundRange(game.minRounds, game.maxRounds)}
               </span>
             </div>
 
             <p className="rounds-desc tabular-nums" data-testid="rounds-desc">
-              {roundsDescription}
+              {strings.roundsDescription(rounds)}
             </p>
           </div>
 
@@ -376,18 +373,18 @@ export function MainCard({
               onClick={handleStartClick}
             >
               <PlayIcon />
-              <span>开始</span>
+              <span>{strings.start}</span>
             </button>
-            <p className="start-hint">点开始后切到游戏按 F9</p>
+            <p className="start-hint">{strings.startHint}</p>
           </div>
 
           <div className="ready-meta">
             <p className="supported-pages">
-              <span className="supported-pages-label">支持起始页面：</span>
+              <span className="supported-pages-label">{strings.supportedPages}</span>
               <span>{game.supportedPages}</span>
             </p>
             {checks.ocr.state === 'loading' && (
-              <p className="ocr-loading-note">OCR 模型正在后台加载，开始后会自动等待加载完成</p>
+              <p className="ocr-loading-note">{strings.readyOcrLoading}</p>
             )}
           </div>
         </div>

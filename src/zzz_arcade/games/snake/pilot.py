@@ -15,6 +15,7 @@ import cv2
 from zzz_arcade.core.capture import Game
 from zzz_arcade.core.ocr import Reader
 from zzz_arcade.core.runtime import Stop
+from zzz_arcade.i18n import tr
 
 from .board import (
     COLS, DIRECTIONS, FIELD, ROWS, Cell, Head, Statics, View, advance, ended, find_head, popup_head,
@@ -45,7 +46,7 @@ def _opening(g: Game) -> View:
         head = find_head(hsv)
         if head is not None:
             return read_board(hsv, head)
-    raise Stop("等待蛇对蛇开局超时，未找到玩家蛇头")
+    raise Stop(tr("等待蛇对蛇开局超时，未找到玩家蛇头"))
 
 
 def _init_trail(view: View) -> deque[Cell]:
@@ -207,7 +208,7 @@ def play(g: Game, r: Reader, plan: Plan, *, log: Callable[[str], None]) -> Outco
             boost = None
             g.release("j")
 
-    log(f"蛇对蛇 · {plan.mode}，开始移动")
+    log(tr("蛇对蛇 · {mode}，开始移动", mode=tr(plan.mode)))
     start = seen = perf_counter()
     # 等待期间蛇可能已经走出去了
     last_step = clock = opened
@@ -305,7 +306,7 @@ def play(g: Game, r: Reader, plan: Plan, *, log: Callable[[str], None]) -> Outco
                         shift(False)
                     # 长蛇与敌蛇对撞拼刀时双眼会消失 3–5 秒，留足 8 秒宽限以免误中断对局
                     if now - seen > 8:
-                        raise Stop("对局中丢失玩家蛇头")
+                        raise Stop(tr("对局中丢失玩家蛇头"))
                     continue
                 cell = head.next_cell
                 if not guessed:

@@ -1,4 +1,4 @@
-"""通过已登录的 GitHub CLI 查询和下载私有仓库发布的客户端更新。"""
+"""通过已登录的 GitHub CLI 查询和下载客户端更新。"""
 
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ def _run_gh(args: list[str], *, timeout: int) -> bytes:
         if result.returncode == 4 or "gh auth login" in stderr or "HTTP 401" in stderr:
             raise UpdateError(f"GitHub CLI 未登录或登录已失效，请重新运行 gh auth login{detail}")
         if "HTTP 403" in stderr or "HTTP 404" in stderr:
-            raise UpdateError(f"GitHub CLI 无法访问私有仓库，请确认账号具有仓库访问权限{detail}")
+            raise UpdateError(f"GitHub CLI 无法访问仓库，请确认账号具有仓库访问权限{detail}")
         raise UpdateError(f"GitHub CLI 执行失败{detail}")
     return result.stdout
 

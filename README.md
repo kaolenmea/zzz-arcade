@@ -11,7 +11,7 @@
 
 ## 使用方法
 
-1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest)（私有仓库，需要访问权限）下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。蛇对蛇、怪奇旅伴和噬魂犬3 需要 CPU 支持 AVX2（Intel 第 4 代酷睿、AMD Ryzen 及以后）。
+1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest) 下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。蛇对蛇、怪奇旅伴和噬魂犬3 需要 CPU 支持 AVX2（Intel 第 4 代酷睿、AMD Ryzen 及以后）。
 2. 启动「绝区零电玩店」（因国服《绝区零》以管理员权限运行，程序启动时会请求 UAC 管理员权限）。
 3. 在客户端页头选择要游玩的小游戏，将国服《绝区零》完整放在主屏（16:9，至少 1280×720），停在对应游戏支持的起始页面：
    - **25 马赫**：电玩店卡带页、开始游戏页、选车页、成就页或结算页。
@@ -26,9 +26,9 @@
 
 ## 客户端更新
 
-程序启动时在后台检查一次更新，页头右侧显示结果（点击可重新检查）。仓库是私有的，检查和下载都通过本机已登录的 [GitHub CLI](https://cli.github.com/) 进行：
+程序启动时在后台检查一次更新，页头右侧显示结果（点击可重新检查）。检查和下载都通过本机已登录的 [GitHub CLI](https://cli.github.com/) 进行：
 
-1. 安装 GitHub CLI（`winget install -e --id GitHub.cli`），运行 `gh auth login` 登录有仓库访问权限的账号。
+1. 安装 GitHub CLI（`winget install -e --id GitHub.cli`），运行 `gh auth login` 登录任意 GitHub 账号。
 2. 页头下方出现「发现新版本 vX.Y.Z」横幅时点「立即更新」：程序下载安装包并核对大小与 SHA-256，然后关闭自身，静默安装完成后自动重新启动（会再次请求 UAC）。运行中不能更新。
 
 一键更新仅支持从安装目录运行的正式安装版；源码运行时只提示有新版本。
@@ -48,7 +48,7 @@
 - 架构：`client/` 是 Electron 客户端（electron-vite + React + TypeScript），`src/zzz_arcade/` 是 Python 后台，两者通过 stdin/stdout 上的 JSON Lines 通信，协议见 [docs/protocol.md](docs/protocol.md)。
 - 运行客户端：`cd client && npm ci && npm run dev`。开发模式会用 `python -m zzz_arcade.backend` 启动源码后台，可用环境变量 `ZZZ_ARCADE_PYTHON` 指定解释器（例如 `.venv-build\Scripts\python.exe`）。
 - 蛇对蛇的决策、怪奇旅伴的走位和噬魂犬3 的下挖由 C++ 推演库完成（源码在 `src/zzz_arcade/games/` 下 `snake`、`brigade`、`hound` 各自的 `native/`，编译产物不入库）。首次运行后台或 Python 测试前，以及改动 C++ 源码后，执行 `pip install ziglang && python packaging/build_native.py`。
-- Python 测试：`PYTHONPATH=src python -B -m unittest discover -s tests`。
+- Python 测试：`PYTHONPATH=src python -B -m unittest discover -s tests`。图像识别相关的测试要读 `tests/testdata/` 里的游戏截图；截图带账号信息，不入库，缺少时这些测试会报错，`build_exe.bat` 也会停在测试这一步。
 - 客户端测试：`npm test`（单元）与 `npm run test:e2e`（Playwright 驱动 Electron + 假后台，会把各状态截图保存到 `client/test-results/screens/`；Linux 无显示环境用 `xvfb-run -a npm run test:e2e`）。
 
 ## 发布新版本
@@ -68,3 +68,7 @@
 1. 在 `src/zzz_arcade/games/<game_id>/` 下实现 `ArcadeGame` 子类（定义 `meta` 与 `run(ctx, rounds, reader)`）。
 2. 在 `src/zzz_arcade/games/registry.py` 的 `get_games()` 中追加注册，客户端页头会自动出现游戏切换。
 3. 运行中用 `ctx.set_status(state, 文本)` 更新状态，用 `ctx.set_progress(标签, 已完成, 总数)` 上报进度，客户端会为每个标签显示一条进度条。
+
+## 许可证
+
+代码以 [MIT](LICENSE) 许可证发布。`assets/model/` 中的 PP-OCRv6 识别模型来自 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)（Apache-2.0）。《绝区零》的游戏素材版权归米哈游所有，不在 MIT 授权范围内；本项目与米哈游无关。

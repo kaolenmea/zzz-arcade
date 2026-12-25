@@ -12,3 +12,9 @@ src/zzz_arcade/games/hound/dig.dll
 src/zzz_arcade/games/hound/dig.so
 .pytest_cache/
 .ruff_cache/
+# 游戏截图带账号 UID，只留在本地
+tests/testdata/
+*.jpg
+*.jpeg
+*.png
+!client/resources/icon.png

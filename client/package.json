@@ -1,6 +1,6 @@
 {
   "name": "zzz-arcade-client",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "绝区零电玩店桌面客户端",
   "main": "./out/main/index.js",

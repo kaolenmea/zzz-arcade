@@ -67,9 +67,12 @@ for pkg in ("onnxruntime", "cv2"):
     binaries += collect_dynamic_libs(pkg)
     datas += collect_data_files(pkg)
 
-# 蛇对蛇的前向推演库和怪奇旅伴的走位推演库，由 build_native.py 编译
+# 蛇对蛇、怪奇旅伴、噬魂犬3 的推演库，由 build_native.py 编译
 binaries.append((str(REPO_ROOT / "src/zzz_arcade/games/snake/rollout.dll"), "zzz_arcade/games/snake"))
 binaries.append((str(REPO_ROOT / "src/zzz_arcade/games/brigade/beam.dll"), "zzz_arcade/games/brigade"))
+binaries.append((str(REPO_ROOT / "src/zzz_arcade/games/hound/dig.dll"), "zzz_arcade/games/hound"))
+# 噬魂犬3 的方块图样
+datas.append((str(REPO_ROOT / "src/zzz_arcade/games/hound/tiles.npz"), "zzz_arcade/games/hound"))
 
 # 3. 收集动态导入子模块（comtypes、dxcam、电玩模块）
 _collect_package_static("dxcam")

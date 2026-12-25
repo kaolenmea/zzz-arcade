@@ -24,8 +24,8 @@ class PathsAndRegistryTest(unittest.TestCase):
 
     def test_registry_contains_all_games(self):
         games = get_games()
-        self.assertEqual([g.meta.id for g in games], ["mach25", "snake", "brigade"])
-        self.assertEqual([g.meta.name for g in games], ["25 马赫", "蛇对蛇", "怪奇旅伴"])
+        self.assertEqual([g.meta.id for g in games], ["mach25", "snake", "brigade", "hound"])
+        self.assertEqual([g.meta.name for g in games], ["25 马赫", "蛇对蛇", "怪奇旅伴", "噬魂犬3"])
 
     def test_local_ocr_model_loads_and_runs(self):
         reader = Reader()

@@ -6,16 +6,18 @@
 
 - **25 马赫**：全成就自动游玩（5 辆车 30 项成就），内置 23 段赛道片段表与透视跟踪，自动扫描成就页、排局选车、避障拾取并领取「25 马赫」成就奖励。
 - **蛇对蛇**：全成就自动游玩（30 项成就），实时识别棋盘、敌蛇与道具，按未完成成就调度常规 / 加速 / 缩短模式对局，并自动扫描领取「蛇对蛇」成就奖励。其中「世界之蛇」（单局 3000 万分）通常要打多局。
-- **怪奇旅伴**：自动游玩并领取成就（63 项，实机完成 59 项），按未完成成就选主角和难度，战斗中自动躲避、捡取，波次之间自动看货、买旅伴和道具、刷新，并自动扫描领取「怪奇旅伴」成就奖励；快倒下时会退出读档，从上一家商店重来。盒壳、滑滑、卡牌国王的难度 5 目前还没有打通过。其中「冥府再临」要用主角咬咬，得先自己在《噬魂犬3》里跑到 1000 米解锁，程序不代劳。开新局时会放弃上次没打完的存档，想留着的话先自己打完。
+- **怪奇旅伴**：自动游玩并领取成就（63 项，实机完成 59 项），按未完成成就选主角和难度，战斗中自动躲避、捡取，波次之间自动看货、买旅伴和道具、刷新，并自动扫描领取「怪奇旅伴」成就奖励；快倒下时会退出读档，从上一家商店重来。盒壳、滑滑、卡牌国王的难度 5 目前还没有打通过。其中「冥府再临」要用主角咬咬，得先在《噬魂犬3》里跑到 1000 米解锁，可以让程序的噬魂犬3 模块去跑。开新局时会放弃上次没打完的存档，想留着的话先自己打完。
+- **噬魂犬3**：自动游玩并领取成就（30 项，实机完成 29 项），实时识别方块、刺、激光、石榴和道具，边推演边往下挖，并自动扫描领取「噬魂犬3」成就奖励。每局深浅差别很大，实机最深 1147 米，「回归冥府」（1000 米）和「地狱漫步」（600 米不死）通常要打多局。「冥卫特权」（同时持有 6 条命）目前还没有打成过。
 
 ## 使用方法
 
-1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest)（私有仓库，需要访问权限）下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。蛇对蛇和怪奇旅伴需要 CPU 支持 AVX2（Intel 第 4 代酷睿、AMD Ryzen 及以后）。
+1. 从 [GitHub Releases](https://github.com/kaolenmea/zzz-arcade/releases/latest)（私有仓库，需要访问权限）下载 `ZZZ-Arcade-Setup-<版本>.exe`，在 Windows 10/11 上运行安装。蛇对蛇、怪奇旅伴和噬魂犬3 需要 CPU 支持 AVX2（Intel 第 4 代酷睿、AMD Ryzen 及以后）。
 2. 启动「绝区零电玩店」（因国服《绝区零》以管理员权限运行，程序启动时会请求 UAC 管理员权限）。
 3. 在客户端页头选择要游玩的小游戏，将国服《绝区零》完整放在主屏（16:9，至少 1280×720），停在对应游戏支持的起始页面：
    - **25 马赫**：电玩店卡带页、开始游戏页、选车页、成就页或结算页。
    - **蛇对蛇**：电玩店卡带页、开始游戏页、成就页、对局页或结算页。
    - **怪奇旅伴**：电玩店卡带页、开始游戏页、选角页、难度页、成就页、对局页或结算页。
+   - **噬魂犬3**：电玩店卡带页、开始游戏页、成就页、对局页或结算页。
 4. 右侧「准备情况」三项（管理员权限、OCR 模型、游戏窗口）全部通过后，「开始」按钮才可用；没通过的项会在主卡片里写明怎么解决。游戏窗口每 2 秒自动重新检测。
 5. 设好局数上限（默认 80 局，成就全部完成会提前结束），点「开始」进入待命，切回游戏后按 **F9** 开始；按 **F10** 或把游戏切到后台会立即安全停止，也可以在客户端点「停止」或按 `Esc`。
 6. 运行中主卡片显示成就与局数进度和当前局信息；底部「运行记录」可展开查看详细日志，「打开日志目录」里有本次会话的 `session.log`。
@@ -39,13 +41,13 @@
 .\.venv-build\Scripts\python.exe -B packaging\build_exe.py
 ```
 
-构建依次执行编译蛇对蛇和怪奇旅伴的 C++ 推演库（用 `ziglang` 自带的编译器，无需另装 Visual Studio）、Python 单元测试、客户端 `npm ci` 与 `npm test`、PyInstaller 打包后台并 `--check` 冒烟、electron-builder 打包客户端，最后由 Inno Setup 生成安装包，输出位于 `dist\ZZZ-Arcade-Setup-<版本>.exe`。各产物的目录布局见 [docs/protocol.md](docs/protocol.md)。
+构建依次执行编译蛇对蛇、怪奇旅伴和噬魂犬3 的 C++ 推演库（用 `ziglang` 自带的编译器，无需另装 Visual Studio）、Python 单元测试、客户端 `npm ci` 与 `npm test`、PyInstaller 打包后台并 `--check` 冒烟、electron-builder 打包客户端，最后由 Inno Setup 生成安装包，输出位于 `dist\ZZZ-Arcade-Setup-<版本>.exe`。各产物的目录布局见 [docs/protocol.md](docs/protocol.md)。
 
 ## 本地开发
 
 - 架构：`client/` 是 Electron 客户端（electron-vite + React + TypeScript），`src/zzz_arcade/` 是 Python 后台，两者通过 stdin/stdout 上的 JSON Lines 通信，协议见 [docs/protocol.md](docs/protocol.md)。
 - 运行客户端：`cd client && npm ci && npm run dev`。开发模式会用 `python -m zzz_arcade.backend` 启动源码后台，可用环境变量 `ZZZ_ARCADE_PYTHON` 指定解释器（例如 `.venv-build\Scripts\python.exe`）。
-- 蛇对蛇的决策和怪奇旅伴的走位由 C++ 推演库完成（源码在 `src/zzz_arcade/games/snake/native/` 和 `src/zzz_arcade/games/brigade/native/`，编译产物不入库）。首次运行后台或 Python 测试前，以及改动 C++ 源码后，执行 `pip install ziglang && python packaging/build_native.py`。
+- 蛇对蛇的决策、怪奇旅伴的走位和噬魂犬3 的下挖由 C++ 推演库完成（源码在 `src/zzz_arcade/games/` 下 `snake`、`brigade`、`hound` 各自的 `native/`，编译产物不入库）。首次运行后台或 Python 测试前，以及改动 C++ 源码后，执行 `pip install ziglang && python packaging/build_native.py`。
 - Python 测试：`PYTHONPATH=src python -B -m unittest discover -s tests`。
 - 客户端测试：`npm test`（单元）与 `npm run test:e2e`（Playwright 驱动 Electron + 假后台，会把各状态截图保存到 `client/test-results/screens/`；Linux 无显示环境用 `xvfb-run -a npm run test:e2e`）。
 

@@ -1,4 +1,4 @@
-"""用 ziglang 自带的 C++ 编译器构建蛇对蛇的前向推演库和怪奇旅伴的走位推演库，产物放在用它们的 Python 模块旁边。"""
+"""用 ziglang 自带的 C++ 编译器构建蛇对蛇的前向推演库、怪奇旅伴的走位推演库和噬魂犬3的下挖推演库，产物放在用它们的 Python 模块旁边。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ LIBRARIES = (
     (GAMES_DIR / "snake" / "native" / "api.cpp", "rollout", ()),
     # 每帧都要推演，浮点运算不许打乱顺序的话会慢一倍多
     (GAMES_DIR / "brigade" / "native" / "beam.cpp", "beam", ("-ffast-math",)),
+    (GAMES_DIR / "hound" / "native" / "dig.cpp", "dig", ()),
 )
 
 

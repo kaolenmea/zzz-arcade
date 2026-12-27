@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zzz-arcade"
+version = "0.8.0"
+description = "Windows automation backend of ZZZ Arcade, with modules for Mach 25, Snake Duel, Bizarre Brigade and Soul Hounds III"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+    "opencv-python-headless>=4.10",
+    "onnxruntime>=1.20",
+]
+
+[project.optional-dependencies]
+windows = [
+    "pywin32>=308",
+    "dxcam>=0.3.0",
+    "comtypes>=1.4",
+]
+build = [
+    "pyinstaller>=6.10",
+    "ziglang>=0.15",
+]
+
+[project.scripts]
+zzz-arcade-backend = "zzz_arcade.backend:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["zzz_arcade*"]

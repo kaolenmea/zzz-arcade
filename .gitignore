@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.venv/
+.venv-build/
+venv/
+build/
+dist/
+*.egg-info/
+src/zzz_arcade/games/snake/rollout.*
+src/zzz_arcade/games/brigade/beam.*
+src/zzz_arcade/games/hound/dig.dll
+src/zzz_arcade/games/hound/dig.so
+.pytest_cache/
+.ruff_cache/
+# Game screenshots show the account UID, so they stay local
+tests/testdata/
+*.jpg
+*.jpeg
+*.png
+!client/resources/icon.png

@@ -1,0 +1,17 @@
+appId: com.zzzarcade.client
+productName: 绝区零电玩店
+directories:
+  output: ../build/client
+  buildResources: resources
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: ../build/bundle/zzz-arcade-backend
+    to: backend
+win:
+  executableName: zzz-arcade
+  requestedExecutionLevel: requireAdministrator
+  icon: resources/icon.ico
+  target:
+    - dir

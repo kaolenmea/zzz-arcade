@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- App tile -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="#18181B"/>
+  <!-- Arcade cartridge silhouette with chamfered bottom-right corner -->
+  <path d="M 136 86 H 376 A 40 40 0 0 1 416 126 V 358 L 364 410 H 136 A 40 40 0 0 1 96 370 V 126 A 40 40 0 0 1 136 86 Z"
+        fill="#27272A" stroke="#3F3F46" stroke-width="8"/>
+  <!-- Top grip grooves (left) + blue LED indicator (right) -->
+  <rect x="140" y="118" width="164" height="14" rx="7" fill="#52525B"/>
+  <rect x="140" y="144" width="128" height="14" rx="7" fill="#3F3F46"/>
+  <circle cx="358" cy="138" r="14" fill="#2563EB"/>
+  <!-- Recessed label window -->
+  <rect x="136" y="180" width="240" height="196" rx="28" fill="#18181B"/>
+  <!-- Stylized tall geometric "0" + inner arcade power core -->
+  <rect x="196" y="206" width="120" height="144" rx="60" fill="none" stroke="#FFFFFF" stroke-width="26"/>
+  <rect x="244" y="256" width="24" height="44" rx="12" fill="#2563EB"/>
+</svg>
